@@ -1,0 +1,9 @@
+{
+  "name": "dark-union-af61",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "assets": {"directory":"./public", "binding":"ASSETS", "not_found_handling":"single-page-application", "run_worker_first":["/api/*"]},
+  "d1_databases": [{"binding":"DB", "database_name":"exivum-catalogue", "database_id":"134ecc2e-4c81-45bf-87ab-dcfb37030360"}],
+  "observability": {"enabled": false}
+}
