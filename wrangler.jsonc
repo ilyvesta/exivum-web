@@ -1,5 +1,5 @@
 {
-  "name": "dark-union-af61",
+  "name": "web",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-12-03",
   "workers_dev": true,
