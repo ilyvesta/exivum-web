@@ -1,0 +1,41 @@
+name: Exivum Catalogue Sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exivum-catalogue-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r sync/requirements.txt
+
+      - name: Test catalogue synchronization
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
+          FILM_DB: ${{ secrets.FILM_DB }}
+          SERIES_MONGO_URI: ${{ secrets.SERIES_MONGO_URI }}
+          SERIES_DB: ${{ secrets.SERIES_DB }}
+          SERIES_MONGO_URI_2: ${{ secrets.SERIES_MONGO_URI_2 }}
+          SERIES_DB_2: ${{ secrets.SERIES_DB_2 }}
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+        run: python sync/sync_catalogue.py --limit 10
