@@ -144,7 +144,7 @@ def get_metadata(kind,mid):
     d=tmdb(('movie' if kind=='movie' else 'tv')+'/'+str(mid),append_to_response='credits,videos',language='en-US');crew=d.get('credits',{}).get('crew',[]);cast=d.get('credits',{}).get('cast',[]);videos=d.get('videos',{}).get('results',[])
     trailer=next((v.get('key') for v in videos if v.get('site')=='YouTube' and v.get('type')=='Trailer' and v.get('official')),None)
     anime=kind=='series' and 'JP' in (d.get('origin_country') or []) and any(g.get('id')==16 for g in d.get('genres',[]))
-    return {'tmdb_id':mid,'anime':anime,'status':'matched','meta':{'poster':d.get('poster_path'),'backdrop':d.get('backdrop_path'),'overview':d.get('overview'),'genres':[g['name'] for g in d.get('genres',[])],'runtime':d.get('runtime') or next(iter(d.get('episode_run_time') or [0]),0),'rating':d.get('vote_average'),'cast':[{'name':c.get('name'),'character':c.get('character'),'photo':c.get('profile_path')} for c in cast[:8]],'director':next((x.get('name') for x in crew if x.get('job')=='Director'),None),'trailer':trailer}}
+    return {'tmdb_id':mid,'anime':anime,'status':'matched','meta':{'poster':d.get('poster_path'),'backdrop':d.get('backdrop_path'),'overview':d.get('overview'),'genres':[g['name'] for g in d.get('genres',[])],'runtime':d.get('runtime') or next(iter(d.get('episode_run_time') or [0]),0),'rating':d.get('vote_average'),'cast':[{'name':c.get('name'),'character':c.get('character'),'photo':c.get('profile_path')} for c in cast[:8]],'director':next((x.get('name') for x in crew if x.get('job')=='Director'),None),'trailer':trailer,'status':d.get('status')}}
 
 def enrich(limit):
     done=0
