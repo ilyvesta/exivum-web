@@ -1,0 +1,15 @@
+{
+  "scale": 1.0,
+  "movie_titles": 173114,
+  "series_titles": 29645,
+  "movie_files": 526584,
+  "without_tmdb": {
+    "catalogue_MB": 162.267,
+    "movie_files_MB": 122.757
+  },
+  "all_titles_enriched": {
+    "catalogue_MB": 339.243,
+    "movie_files_MB": 226.578
+  },
+  "notes": "Synthetic, compacted SQLite; live D1 overhead, real title/filename lengths, metadata coverage, deletion churn and data distribution may differ."
+}
