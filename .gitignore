@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.env
+.dev.vars
+*.sqlite*
+__pycache__/
+.venv/

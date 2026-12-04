@@ -1,119 +1,82 @@
-# Exivum Web 1.0
+# Exivum Web v2.0 — deployment and operation
 
-A separate Cloudflare Worker with static web assets and D1. No bot patch needed. Built against SeriesBot v17.2 and FilmBot v5.3; tested using fixtures, not live credentials. No video storage or delivery on the website. Publish only titles/content and metadata you have permission to distribute/use.
+This is an upgrade to the existing `exivum-web` Worker, not a new hosting project. It stores metadata and catalogue references only; Telegram remains responsible for delivery and access checks. Use only media you have the rights to distribute. No live infrastructure was modified during development.
 
-## 1. Deploy the website (computer with Node.js 22+, npm and Python 3.11+)
+## 1. Prepare Cloudflare (phone-friendly)
 
-Extract this ZIP. Upload its **contents** to your private `exivum-web` GitHub repository if desired; do not upload secrets or local state files. Open a terminal inside the extracted directory. The commands below run locally on your computer, not in Telegram.
+1. Keep the existing Worker, `exivum-catalogue` database, GitHub repository and both bots. Do not run the old v1 importer again during the upgrade. Save the current GitHub commit ID for rollback.
+2. In Cloudflare **Storage & databases > D1**, create one new database named `exivum-movie-files`. Copy its database UUID (not an API token).
+3. In the new database's Console, execute the SQL in `movie-migrations/0001_movie_files.sql`.
+4. In the existing `exivum-catalogue` database's Console, execute `migrations/0002_web_v2.sql`. This is additive; do not drop tables or recreate the original database. The original `0001_catalogue.sql` is only for a fresh install. Confirm each SQL execution succeeds before proceeding.
+5. In the extracted website files, edit `wrangler.jsonc`: replace `REPLACE_WITH_MOVIE_D1_DATABASE_ID` with the new UUID. The existing catalogue UUID and Worker name are already configured. Leave `SERIES_WEB_LINKS` as `no` for now.
 
-```sh
-npm install
-npx wrangler login
-npm run db:remote
-npm run deploy
+## 2. Update the existing repository
+
+Extract the ZIP and commit its contents (not the ZIP itself) to the existing private `ilyvesta/exivum-web` repository. Prefer a branch and merge only when the complete set of runtime files is present. The hidden `.github/workflows/catalogue-sync.yml` is important: replace the old workflow at that same path. On mobile, GitHub's Add file > Create new file accepts paths containing folders. The package also contains tests, SQL and documentation; they are useful for maintenance but not served to visitors.
+
+Keep the existing Cloudflare Worker secrets `SYNC_TOKEN`, `ADMIN_TOKEN` and these nine GitHub Actions secrets:
+
+- `EXIVUM_URL` = `https://exivum-web.exivum.workers.dev`
+- `SYNC_TOKEN` (must match Cloudflare)
+- `FILM_MONGO_URI`, `FILM_DB`
+- `SERIES_MONGO_URI`, `SERIES_DB`
+- `SERIES_MONGO_URI_2`, `SERIES_DB_2`
+- `TMDB_READ_TOKEN`
+
+Never commit secrets or paste them into chats. The existing MongoDB accounts should remain read-only and scoped to their source databases. No new credentials are required. The existing broadly open Atlas network rules are a separate security risk; do not change them without verifying bot connectivity and GitHub runner access.
+
+The existing Cloudflare Git integration should deploy using `npx wrangler deploy`. Check the build log and both D1 bindings (`DB`, `MOVIES`). Preview URLs are disabled. No additional Worker is required.
+
+## 3. Smoke-test before bulk import
+
+Visit `https://exivum-web.exivum.workers.dev/api/health`. Expect `{"ok":true,"version":"2.0.0","movieFiles":true,"seasonLinks":false}`.
+
+In GitHub Actions, select **Exivum Catalogue Sync > Run workflow > test**. It processes up to ten titles per source, starting at the durable cursor; the old 20 test titles may overlap. Check logs for success. In the original D1 console:
+
+```sql
+SELECT kind, COUNT(*) AS total FROM titles GROUP BY kind;
+SELECT source,cursor,cycles FROM sync_cursor;
 ```
 
-Select your Cloudflare account when prompted. The Wrangler file uses your existing Worker `dark-union-af61` (replaces the temporary landing page), database `exivum-catalogue`, and the database ID you supplied. Check those names in the dashboard first. Do not run these commands against someone else's database. If Wrangler asks to enable a paid plan, decline and investigate. This project uses Workers Static Assets, not a separate Pages deployment. The existing landing page will be replaced; export it first if you want to keep it. You can use another Worker name by changing `name` in `wrangler.jsonc`, but update the URL everywhere, including TMDB if required.
+In the new D1 console:
 
-The URL is `https://dark-union-af61.exivum.workers.dev/`. Visit `/api/health`; expect `{ "ok": true, "version": "1.0.0" }`. An empty homepage before import is normal. This build does not invent sample catalogue entries. Your deployment can be updated using `npm run deploy` without touching either bot. Database migrations are managed separately and should be applied only once per version.
-
-## 2. Secure secrets
-
-Create two different random 64-character secrets locally. Run this twice, saving the results in a password manager:
-
-```sh
-python -c "import secrets; print(secrets.token_hex(32))"
+```sql
+SELECT COUNT(*) AS movies_with_files FROM movie_files;
+SELECT COUNT(*) AS extended_metadata FROM title_extra;
 ```
 
-Set the two Worker secrets (paste only when prompted):
+Check homepage, search, movie detail, file filters/sorting, exact movie link using an authorized test file, series coverage, old show links, mobile layout and bot access checks. A movie not yet synchronized has a fallback link to the normal FilmBot title screen. Before the SeriesBot patch, season actions deliberately fall back to the original show screen. Metadata-dependent features may be sparse while enrichment is off. New v2 metadata is separate from existing v1 records; the importer updates them as it reaches them.
 
-```sh
-npx wrangler secret put SYNC_TOKEN
-npx wrangler secret put ADMIN_TOKEN
-```
+## 4. Controlled import and maintenance
 
-Do not put them in `wrangler.jsonc`, GitHub, screenshots, chat, or JS. The TMDB token is **not needed in Cloudflare**; it is used by the trusted publisher below. The admin review page uses its token in browser memory only. The endpoint returns 401 without the proper token. Rotate either if exposed. The public website has no login and does not include the private announcement invite or scrape private groups.
+Keep scheduled synchronization disabled until the smoke tests pass. In GitHub repository Settings > Secrets and variables > Actions > Variables, set `EXIVUM_SYNC_ENABLED` to `yes` to enable the four-hour schedule. Manual `import` mode is also available. Defaults are 600 movies, 200 series and up to 20 recent titles per source per run, bounded by the budget and timeouts. Each batch saves its checkpoint in D1; a repeated run is safe. The importer scans indexed title IDs in bounded pages and compares digests. It does not scan all titles every run or write to MongoDB. Both series clusters are merged by show ID. Newly indexed titles and recent episodes get a fast lane; changes to older titles may wait for a full sweep. The schedule is not real-time.
 
-## 3. Read-only MongoDB access
+At six successful full batches a day, the initial movie sweep alone would take roughly 49 days; actual time depends on quotas, source latency and GitHub minutes. This deliberately cautious default can be tuned after measuring. Do not assume multiple D1 databases multiply daily quotas. Cloudflare free allowances are shared across the account; the internal 60,000 estimated write-unit daily budget is a conservative application-side safeguard, not a guaranteed provider quota. D1-reported writes are used when present. When D1 reports `size_after`, the importer blocks growing writes at 430 MB per database; this is a soft check, not a reservation or guarantee. Monitor Cloudflare Analytics for actual database sizes, rows read/written, Worker requests and GitHub Actions minutes. Free-tier exhaustion can stop service. A storage stop returns HTTP 507 and the job stops; review sizes before retrying. A daily-budget stop retains checkpoints.
 
-For each Atlas cluster (FilmBot, SeriesBot primary, SeriesBot secondary), create a dedicated database user with `read` on just that bot database, rather than `readWrite` or using the production bot account. In Atlas Database Access / Database Users, choose the built-in `read` role limited to the relevant database. Under Network Access / IP Access List, add your publishing computer's public IP (not `0.0.0.0/0`). Do not remove existing Koyeb entries or modify existing production users. If the same cluster hosts both bots, use appropriately scoped access. Copy the driver connection strings locally, with the new passwords URL-encoded. A user that can connect to both clusters is not assumed. No MongoDB writes, indexes or reservations are performed by this tool.
+Reconciliation is disabled by default. After verifying both Mongo sources and full import coverage, optionally set `EXIVUM_RECONCILE_ENABLED=yes`. The reconciliation job requires repeated missing sightings at least 24 hours apart and blocks high missing-ratio pages. Do not enable it while a source is incorrectly configured. A source outage must not be mistaken for deletion. The process is conservative and can be slow.
 
-Install the publisher dependency:
+## 5. Metadata enrichment (optional, initially OFF)
 
-```sh
-python -m venv .venv
-# macOS/Linux:
-source .venv/bin/activate
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-python -m pip install -r sync/requirements.txt
-```
+TMDB's free API is for noncommercial use with attribution; confirm the terms for your project and obtain any required commercial license before enabling. The footer includes the required attribution notice. The approved TMDB logo was not obtainable in the development environment and is NOT bundled. Download an approved logo from TMDB's attribution resources (https://www.themoviedb.org/about/logos-attribution), save it as `public/tmdb-logo.svg` (or an approved PNG), and add an image inside the TMDB footer link in `public/index.html`, with appropriate alt text, before enabling enrichment. Verify the logo appears and is appropriately sized. Do not use an unofficial recreation.
 
-Set the following environment variables on the trusted computer. On Linux/macOS use `export NAME='value'`; on Windows PowerShell use `$env:NAME = 'value'`. Enter private values locally, do not commit a file with credentials. Prefer OS-protected environment/credential storage to shell history for real secrets.
+After those checks, set GitHub Actions repository variable `TMDB_ENABLED=yes`. The default enrichment batch is 100 titles per run, prioritizing recent additions. Matching requires reliable title/year agreement; uncertain results go to review instead of attaching unrelated metadata. A manual match from a trusted environment with existing `ADMIN_TOKEN` and `TMDB_READ_TOKEN` uses `python sync/sync_v2.py --match movie:TITLE_ID TMDB_ID` (or `series:TITLE_ID`). Do not expose the admin token to ordinary visitors. The admin page keeps the token only in memory. Extended metadata is compressed in the second D1 database and tied to the card's version, avoiding display of mismatched extra data. Posters are external references, not stored images. Full enrichment of the entire catalogue at the default rate could take many months.
 
-| Variable | Value |
-|---|---|
-| EXIVUM_URL | https://dark-union-af61.exivum.workers.dev |
-| SYNC_TOKEN | secret from step 2 |
-| FILM_MONGO_URI | read-only FilmBot Atlas URI |
-| FILM_DB | actual FilmBot database name (default `moviebot`) |
-| SERIES_MONGO_URI | read-only primary SeriesBot Atlas URI |
-| SERIES_DB | actual primary SeriesBot database name (default `seriesbot`) |
-| SERIES_MONGO_URI_2 | read-only secondary SeriesBot Atlas URI |
-| SERIES_DB_2 | actual secondary database name (defaults to SERIES_DB) |
-| TMDB_READ_TOKEN | API Read Access Token from TMDB, only when licensed |
-| ADMIN_TOKEN | optional; only needed for manual metadata matching |
+## 6. SeriesBot targeted compatibility patch — DO NOT redeploy blindly
 
-Use your actual `DATABASE_NAME` and `DATABASE_NAME_2` from Koyeb / your existing bot configuration, not necessarily the defaults. SeriesBot's two independent clusters must both be configured. Only use `SERIES_SINGLE_CLUSTER=yes` if it really has a single cluster. The script refuses to silently skip the secondary cluster.
+FilmBot v5.3 already understands `f_<file_unique_id>` and does not need a change. SeriesBot v17.2 needs a small patch for `ws_<showid>_<season>_<quality>` and `ws_<showid>_<season>_e<episode>` links. The separate patch ZIP contains replacement `handlers.py`, `series_handlers.py`, and a targeted regression test. The existing `show_` links and membership, bans, quality substitution and delivery logic remain intact.
 
-## 4. First import
+**Known deployment blocker:** the production SeriesBot's primary `DATABASE_URI` has not been located in its Koyeb configuration. The archived v17.2 code requires it. Confirm the real running deployment configuration and both writable database connections before redeploying. Do not substitute the website's read-only MongoDB accounts. Do not replace the bot if its running version differs from the archived v17.2 source without merging the patch first.
 
-Try a small run first (ten titles from each bot). This reads title summaries from both collections, then reads file summaries only for ten selected titles per source. It does not read video bytes.
+When it is safe, apply the patch to the v17.2 bot, test old show links, season/quality links, latest episode links, membership/ban checks and bot health. Only then set `SERIES_WEB_LINKS` to `yes` in the web `wrangler.jsonc` and redeploy the website. Until then, the web compatibility mode is safe to use.
 
-```sh
-python sync/sync_catalogue.py --limit 10
-```
+## 7. Storage, testing and known limitations
 
-Check the website and try a movie and a show. Telegram buttons use existing `film_<fid>` / `show_<sid>` commands, including existing membership and banned-user checks. The website does not circumvent these checks. Then gradually fill the catalogue:
+The second database also stores compressed extended title metadata. Full-scale synthetic local SQLite results are in `tests/storage_v2.json`: 339.243 MB catalogue, 226.578 MB movie files/extra metadata when all synthetic titles have metadata. Without TMDB: 162.267 MB and 122.757 MB. Actual D1 sizes are not measured. The 500 MB per-database and 5 GB account limits are documented at https://developers.cloudflare.com/d1/platform/limits/ . The 100,000 daily writes and 5 million daily reads on free are documented at https://developers.cloudflare.com/d1/platform/pricing/ . Index maintenance counts towards writes.
 
-```sh
-python sync/sync_catalogue.py --limit 1000 --enrich 200
-```
+Run local tests with Node 22+ (`node --test tests/*.test.mjs`) and Python (`python -m unittest discover -s tests`), installing dependencies from `sync/requirements.txt` as needed. Tests use local SQLite and simulated services, not production Cloudflare, Mongo or Telegram. 16 JavaScript and 11 Python tests passed. The SeriesBot original suite passed 466 tests with the patch; five additional targeted tests passed separately. The unchanged FilmBot exact-delivery test passed; its full original suite had four failures and thirteen errors out of 193 tests in this environment. The actual browser smoke check was blocked by sandbox network policy; mobile rendering is NOT independently verified. Optional browser fixture and check are included for running in a normal local environment.
 
-Use `--enrich` only after confirming your TMDB licence and attribution requirements. TMDB's non-commercial terms may not cover supporter features. Confirm the official required credit/logo and add approved logo if required before publishing. Metadata appears progressively; unknown-year titles, ambiguous matches and titles with multiple search pages are sent to review rather than guessed. For a metadata-only run:
+Other boundaries: movie release lists are capped at 1,000 entries/300 KB per title with an explicit fallback to FilmBot; series summaries have conservative size caps, latest means most recently indexed episode, not an independently verified release date. Episode coverage uses distinct indexed episodes, not the total expected episode count from TMDB. Packs and specials are separate. TV compatibility is a heuristic, not a promise or a file-safety scan. Broad search results are bounded; genres and anime depend on available metadata. Separate D1 databases cannot commit atomically together: replay and version checks reduce the impact of an interrupted update, and the existing bot fallback remains available. Do not run independent importers concurrently.
 
-```sh
-python sync/sync_catalogue.py --metadata-only --enrich 200
-```
+## 8. Rollback
 
-Start with small batches and inspect D1 Analytics for storage, rows read/written and Worker requests. Default is at most 1000 titles per source per run, 10 title summaries per upload; do not run large loops blindly. D1 free is 500 MB per database, 5 GB across account, and daily read/write quotas apply; Workers free has a daily request ceiling. FTS indexes and data indexes add write work. These are not guarantees of free capacity. Source database reads are not free of operational cost either. Keep the local `exivum-sync.sqlite` state file backed up (not on GitHub). Do not run publishers concurrently, change state file paths routinely, or run on the 512 MB Koyeb bot. Recreating the state file forces a fresh scan/upsert; website-side digests prevent unchanged writes but do not eliminate query costs.
-
-## 5. Ongoing sync
-
-This release uses a trusted external machine for synchronization. After the initial import, schedule the same command using Windows Task Scheduler, cron, or a private existing machine. Run once or twice daily initially. The machine must be online, have the necessary environment variables and be permitted by Atlas network access. Use an absolute working directory and persist the same SQLite state. No GitHub-hosted runner is configured: dynamic runner IPs would otherwise tempt broadening your Atlas allowlist. If you only have a phone or cannot keep a computer running, this is a deployment limitation; a separately secured in-bot publisher or hosted runner needs a later integration. The website remains usable when the publisher is offline but the catalogue is stale. There is no push realtime sync, no hidden scheduled Cloudflare job.
-
-The publisher reads the small title collections on each run because the source title tables lack a reliable modification timestamp covering every update. It uses digests to select new/changed titles, refreshes details after seven days, uses existing indexed file lookup fields, and paces requests. Both SeriesBot clusters are merged by stable ID; anomalous duplicate IDs keep primary title, maximum count/hits, and combined episode summaries. That does not repair the source catalogue. Zero-file titles are omitted. Explicit `--prune` enables deletion of records missing from two successful source scans with a 10% mass-drop safeguard; default retains stale titles. Be sure correct databases and state are configured before enabling pruning. A partial source read raises an error and does not prune. This is not a transactional snapshot of live MongoDB: files may change during a scan. The bot is authoritative for delivery.
-
-## 6. Metadata review
-
-Visit `/admin`, paste ADMIN_TOKEN, click Load review queue. To choose the correct movie or TV ID from TMDB, run locally (with ADMIN_TOKEN and TMDB_READ_TOKEN):
-
-```sh
-python sync/sync_catalogue.py --match movie:0123456789 12345
-```
-
-Replace both IDs with real ones. The CLI reads TMDB details and sends them to the protected admin API; overrides persist across ordinary syncs. For a show use `series:` plus its 12-character ID and a TMDB TV ID. The anime tab uses a conservative Japan + Animation genre rule; it is not a complete anime classification. The review page can requeue unresolved automatic matches. Existing matches are not periodically refreshed in v1. Metadata is stored as compact JSON with image paths, not image binaries. Artwork is served from TMDB under its terms.
-
-## 7. Local tests
-
-```sh
-npm test
-python -m unittest discover -s tests -p 'test_*.py'
-npm run db:local
-npm run dev
-```
-
-Node tests use built-in SQLite with a D1-shaped adapter; actual D1 and Wrangler deployment require your account. Local `.dev.vars` can be used for test-only secrets (ignored by Git). Public API reads use D1 and browser cache headers, not direct Atlas queries. No hard per-user rate limiter is implemented; Cloudflare quotas are the final guard. Public browse pagination is bounded to 101 pages and search candidates to 2000; search by title is the best way to find older entries. Genre filters, user authentication, watchlists, requests, realtime push sync and full Telegram Mini App authentication are not implemented. Browser title pages are dynamic SPA routes; search-engine indexing/SSR not implemented. No per-file links or direct downloads, and availability summaries are not a guarantee of what can be delivered. This release does not expose filenames, channel IDs, source message IDs, user data or private group links. It does not alter the bots or their request system.
-
-References: https://developers.cloudflare.com/workers/static-assets/ ; https://developers.cloudflare.com/d1/platform/limits/ ; https://developer.themoviedb.org/docs/faq ; https://developer.themoviedb.org/docs/image-basics .
-
-Release verification: six Node API/SQLite tests and five Python unit tests passed. JS/Python syntax checked. A Chromium smoke test was attempted but this environment blocks browser navigation (`ERR_BLOCKED_BY_ADMINISTRATOR`), so UI rendering and live deployment still need verification. No live Atlas/TMDB/D1 credentials or production data were used. No bots were modified.
+Disable scheduled import (`EXIVUM_SYNC_ENABLED=no`); stop any active sync safely. Revert the GitHub deployment commit or restore the previous Worker version. Keep the additive tables and second database rather than deleting data. Do not run the original sync workflow against a v2 deployment. The new website defaults to old series links, so if SeriesBot patch needs rollback, set `SERIES_WEB_LINKS=no` first. Actual production deployment and live integrations still need the smoke tests above.

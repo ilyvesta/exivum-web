@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Bounded read-only MongoDB publisher; remote checkpoints survive ephemeral runners.
+Only run for media the operator is authorized to distribute. No user/channel/message IDs.
+"""
+import argparse, json, re, time, sys
+from collections import defaultdict
+import sync_catalogue as base
+
+Q=re.compile(r'^(?:\d{2,4}p|4[kK])$')
+UID=re.compile(r'^[A-Za-z0-9_-]{1,62}$')
+FILM_FIELDS='f n z r k s g x l t'.split()
+SERIES_FIELDS='sid season episodes kind resolution ext special indexed_at ep_title'.split()
+
+def quality(x):return x if isinstance(x,str) and Q.fullmatch(x) else 'unknown'
+def string(x,n):return x[:n] if isinstance(x,str) else ''
+def strings(x,n,k):return [string(y,n) for y in x[:k] if isinstance(y,str)] if isinstance(x,(list,tuple)) else []
+def stamp(x):
+    n=base.integer(x);return n//1_000_000_000 if n>10**12 else min(n,4102444800)
+def size(x):return min(base.integer(x),2**53-1)
+def movie_files(docs):
+    out=[];seen=set();truncated=False
+    for d in docs:
+        uid=d.get('_id')
+        if not isinstance(uid,str) or not UID.fullmatch(uid):truncated=True;continue
+        if uid in seen:continue
+        seen.add(uid)
+        a=[uid,string(d.get('n'),500),size(d.get('z')),quality(d.get('r')),string(d.get('k'),30),string(d.get('s'),30),string(d.get('g'),60),string(d.get('x'),12),strings(d.get('l'),20,12),strings(d.get('t'),30,16)]
+        out.append(a)
+    out.sort(key=lambda a:(a[3],a[2],a[0]))
+    # Rare very large titles fall back to the original full bot listing; never claim completeness.
+    bounded=[];used=2
+    for a in out:
+        n=len(json.dumps(a,ensure_ascii=False,separators=(',',':')).encode())+1
+        if len(bounded)>=1000 or used+n>300000:truncated=True;break
+        bounded.append(a);used+=n
+    return bounded,truncated
+
+def series_summary(docs):
+    seasons={};seen=set();truncated=False;latest=None;latest_key=None
+    for d in docs:
+        uid=d.get('_id')
+        if uid is not None and uid in seen:continue
+        if uid is not None:seen.add(uid)
+        if str(d.get('ext') or '').lower() in base.SUBS:continue
+        s=base.integer(d.get('season'))
+        if s>9999 or (s not in seasons and len(seasons)>=200):truncated=True;continue
+        item=seasons.setdefault(s,{'all':set(),'q':defaultdict(set),'pack':0,'special':0})
+        if d.get('kind')=='pack':item['pack']+=1;continue
+        if d.get('special'):item['special']+=1;continue
+        eps={e for e in (d.get('episodes') or []) if type(e) is int and 0<=e<=99999}
+        if not eps:continue
+        q=quality(d.get('resolution'));item['all'].update(eps);item['q'][q].update(eps)
+        ep=max(eps);key=(s,ep);ts=stamp(d.get('indexed_at'));date=string(d.get('ep_title'),10)
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',date):date=''
+        if latest_key is None or key>latest_key:latest_key=key;latest={'season':s,'episode':ep,'stamp':ts,'qualities':{q},'date':date}
+        elif key==latest_key:latest['stamp']=max(latest['stamp'],ts);latest['qualities'].add(q)
+    # Match SeriesBot's alias for absolute-numbered, unseasoned episodes.
+    alias=(not any(s>0 for s in seasons) and 0 in seasons and bool(seasons[0]['all']))
+    result=[]
+    for s,item in sorted(seasons.items()):
+        result.append({'season':1 if alias and s==0 else s,'total':len(item['all']),'qualities':[{'q':q,'count':len(e)} for q,e in sorted(item['q'].items(),key=lambda x:(x[0]=='unknown',-base.integer(x[0][:-1]),x[0]))],'pack':item['pack'],'special':item['special']})
+    if latest:
+        if alias:latest['season']=1
+        latest['qualities']=sorted(latest['qualities'])
+    return {'v':2,'seasons':result,'latest':latest,'truncated':truncated}
+
+def title_page(parts,kind,cursor,n):
+    coll='films' if kind=='movie' else 'series_shows';fields=('t','y','n','h','ts') if kind=='movie' else ('title','year','count','hits','added')
+    merged={}
+    for db in parts:
+        with db[coll].find({'_id':{'$gt':cursor}},{k:1 for k in fields},max_time_ms=30000).sort('_id',1).limit(n) as docs:
+            for d in docs:
+                k=d['_id'];old=merged.get(k)
+                if old is None:merged[k]=d
+                else:
+                    for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
+    return [(k,merged[k]) for k in sorted(merged)[:n]]
+
+def load_details(parts,kind,ids):
+    by=defaultdict(list);overflow=set();coll,field,fields=('files','f',FILM_FIELDS) if kind=='movie' else ('series_files','sid',SERIES_FIELDS)
+    for db in parts:
+        with db[coll].find({field:{'$in':ids}},{k:1 for k in fields},batch_size=250,max_time_ms=60000) as cur:
+            for d in cur:
+                k=d[field]
+                if len(by[k])<20000:by[k].append(d)
+                else:overflow.add(k)
+    return by,overflow
+
+def build(parts,kind,pairs):
+    rows=[];movies=[];ids=[k for k,d in pairs if base.identity(kind,d)]
+    if not ids:return rows,movies
+    by,overflow=load_details(parts,kind,ids)
+    for k,d in pairs:
+        row=base.identity(kind,d)
+        if not row:continue
+        if kind=='movie':
+            files,truncated=movie_files(by[k]);truncated=truncated or k in overflow
+            obj={'id':row['id'],'files':files,'truncated':truncated};obj['digest']=base.digest(obj);movies.append(obj)
+            row['details']={'qualities':sorted({a[3] for a in files if a[3]!='unknown'}),'truncated':truncated}
+        else:
+            row['details']=series_summary(by[k]);row['details']['truncated']|=k in overflow
+        row['added']=stamp(row['added']);row['digest']=base.digest(row);rows.append(row)
+    return rows,movies
+
+def push(kind,before,after,rows,movies,recent=False):
+    b={'source':kind,'before':before,'after':after,'rows':rows,'movies':movies,'recent':recent}
+    if len(json.dumps(b,ensure_ascii=False,separators=(',',':')).encode())>450000:raise ValueError('Split the batch before upload')
+    return base.api('sync/v2',b)
+
+def send_batch(parts,kind,pairs,before,recent=False):
+    rows,movies=build(parts,kind,pairs);after=pairs[-1][0] if pairs else ''
+    payload={'rows':rows,'movies':movies}
+    if len(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode())>440000 and len(pairs)>1:
+        half=len(pairs)//2;send_batch(parts,kind,pairs[:half],before,recent);return send_batch(parts,kind,pairs[half:],pairs[half-1][0],recent)
+    return push(kind,before,after,rows,movies,recent)
+
+def recent_pairs(parts,kind,n):
+    # Indexed recent-title reads plus recent series uploads (legacy seconds and newer nanoseconds).
+    coll='films' if kind=='movie' else 'series_shows';field='ts' if kind=='movie' else 'added';found=set();now=time.time()
+    for db in parts:
+        for d in db[coll].find({field:{'$gte':int(now-7*86400)}},{'_id':1},max_time_ms=30000).sort(field,-1).limit(n):found.add(d['_id'])
+        if kind=='series':
+            for low,high in [(int(now-2*86400),int(now)+1),(int((now-2*86400)*1e9),int((now+1)*1e9))]:
+                for d in db.series_files.find({'indexed_at':{'$gte':low,'$lte':high}},{'sid':1,'_id':0},max_time_ms=30000).sort('indexed_at',-1).limit(n*4):
+                    if d.get('sid'):found.add(d['sid'])
+    # Bounded, deterministic; prioritize recent upload candidates within each source query.
+    ids=sorted(found)[:n*2];merged={}
+    for db in parts:
+        for d in db[coll].find({'_id':{'$in':ids}},max_time_ms=30000):
+            k=d['_id'];old=merged.setdefault(k,d)
+            for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
+    return sorted(merged.items())
+
+def publish(kind,limit,recent):
+    parts=base.connect(kind)
+    try:
+        if recent:
+            pairs=recent_pairs(parts,kind,recent)
+            for off in range(0,len(pairs),10):send_batch(parts,kind,pairs[off:off+10],'',True)
+        cursor=base.api('sync/checkpoint?source='+kind)['cursor'];done=0
+        while done<limit:
+            pairs=title_page(parts,kind,cursor,min(20,limit-done))
+            if not pairs:push(kind,cursor,'',[],[]);print(kind,'completed sweep');break
+            send_batch(parts,kind,pairs,cursor);cursor=pairs[-1][0];done+=len(pairs)
+        print(kind,'scanned',done,'titles; durable cursor',cursor)
+    finally:
+        for db in parts:db.client.close()
+
+def reconcile(kind,batches):
+    parts=base.connect(kind)
+    try:
+        coll,field,fc=('films','f','files') if kind=='movie' else ('series_shows','sid','series_files')
+        for _ in range(batches):
+            page=base.api('sync/reconcile?source='+kind);ids=page['ids'];keys=[i.split(':')[1] for i in ids];present=set()
+            if keys:
+                for db in parts:
+                    for d in db[coll].find({'_id':{'$in':keys}},{'_id':1,'n':1,'count':1},max_time_ms=30000):
+                        if base.integer(d.get('n' if kind=='movie' else 'count')):present.add(d['_id'])
+                    # Verify underlying files too: orphaned or stale title counters must not cause deletion.
+                    remaining=[k for k in keys if k not in present]
+                    if remaining:
+                        present.update(db[fc].distinct(field,{field:{'$in':remaining}},maxTimeMS=30000))
+            missing=[i for i in ids if i.split(':')[1] not in present]
+            result=base.api('sync/reconcile',{'source':kind,'before':page['cursor'],'ids':ids,'missing':missing})
+            if result.get('blocked'):
+                print(f'{kind}: reconciliation blocked by large source drop; investigate manually');break
+            print(f'{kind}: verified {len(ids)}, deleted {result.get("deleted",0)}')
+            if not ids:break
+    finally:
+        for db in parts:db.client.close()
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');a=p.parse_args()
+    if not base.env('EXIVUM_URL').startswith('https://'):p.error('HTTPS required')
+    if not (0<=a.movies<=2000 and 0<=a.series<=1000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
+    try:
+        if a.match:
+            i,m=a.match
+            if not base.ID.fullmatch(i):p.error('Invalid ID')
+            base.api('admin/metadata',dict(base.get_metadata(i.split(':')[0],int(m)),id=i),admin=True);return
+        if a.movies:publish('movie',a.movies,a.recent)
+        if a.series:publish('series',a.series,a.recent)
+        if a.enrich:base.enrich(a.enrich)
+        if a.reconcile:
+            for kind in ('movie','series'):reconcile(kind,a.reconcile)
+    except RuntimeError as e:
+        if 'HTTP 423' in str(e):print('Daily budget reached; checkpoints retained.');return
+        raise
+if __name__=='__main__':main()
