@@ -48,5 +48,5 @@ jobs:
             enrich=0; reconcile=0
             [ "$TMDB_ENABLED" != yes ] || enrich=100
             [ "$RECONCILE_ENABLED" != yes ] || reconcile=3
-            python sync/sync_v2.py --movies 600 --series 200 --recent 20 --enrich "$enrich" --reconcile "$reconcile"
+            python sync/sync_v2.py --movies 2000 --series 800 --recent 20 --enrich "$enrich" --reconcile "$reconcile"
           fi
