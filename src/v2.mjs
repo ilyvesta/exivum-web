@@ -23,7 +23,7 @@ export function cursorOK(source,cursor){return ['movie','series'].includes(sourc
 // Persistent conservative account-side reservation. Manual runs share the cap.
 export async function reserve(db,units){
  const day=new Date().toISOString().slice(0,10);
- const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=60000 RETURNING units').bind(day,units).first();
+ const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=85000 RETURNING units').bind(day,units).first();
  return result?{day,units}:null;
 }
 export function latestStatement(db,row){const d=JSON.parse(row.details);const l=d.latest;if(row.kind!=='series'||d.v!==2)return null;
