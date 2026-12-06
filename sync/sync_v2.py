@@ -112,7 +112,10 @@ def send_batch(parts,kind,pairs,before,recent=False):
     payload={'rows':rows,'movies':movies}
     if len(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode())>440000 and len(pairs)>1:
         half=len(pairs)//2;send_batch(parts,kind,pairs[:half],before,recent);return send_batch(parts,kind,pairs[half:],pairs[half-1][0],recent)
-    return push(kind,before,after,rows,movies,recent)
+    result=push(kind,before,after,rows,movies,recent)
+    if isinstance(result,dict):
+        print(f'{kind} {"recent" if recent else "sweep"}: accepted={result.get("accepted",0)} changed={result.get("changed",0)} files_changed={result.get("filesChanged",0)} accounting={result.get("accounting")} cursor={after}',flush=True)
+    return result
 
 def recent_pairs(parts,kind,n):
     # Indexed recent-title reads plus recent series uploads (legacy seconds and newer nanoseconds).
@@ -131,20 +134,40 @@ def recent_pairs(parts,kind,n):
             for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
     return sorted(merged.items())
 
-def publish(kind,limit,recent):
+def publish_pages(kind,limit,recent):
     parts=base.connect(kind)
     try:
         if recent:
             pairs=recent_pairs(parts,kind,recent)
-            for off in range(0,len(pairs),10):send_batch(parts,kind,pairs[off:off+10],'',True)
+            for off in range(0,len(pairs),10):
+                send_batch(parts,kind,pairs[off:off+10],'',True)
+                yield
         cursor=base.api('sync/checkpoint?source='+kind)['cursor'];done=0
         while done<limit:
             pairs=title_page(parts,kind,cursor,min(20,limit-done))
             if not pairs:push(kind,cursor,'',[],[]);print(kind,'completed sweep');break
             send_batch(parts,kind,pairs,cursor);cursor=pairs[-1][0];done+=len(pairs)
-        print(kind,'scanned',done,'titles; durable cursor',cursor)
+            print(kind,'scanned',done,'titles; durable cursor',cursor,flush=True)
+            yield
     finally:
         for db in parts:db.client.close()
+
+def publish(kind,limit,recent):
+    for _ in publish_pages(kind,limit,recent):pass
+
+def publish_balanced(movies,series,recent):
+    # Alternate pages; alternate first source each UTC day to avoid persistent priority.
+    specs=[('movie',movies),('series',series)]
+    if int(time.time()//86400)%2:specs.reverse()
+    active=[publish_pages(kind,limit,recent) for kind,limit in specs if limit]
+    generators=active[:]
+    try:
+        while active:
+            for g in active[:]:
+                try:next(g)
+                except StopIteration:active.remove(g)
+    finally:
+        for g in generators:g.close()
 
 def reconcile(kind,batches):
     parts=base.connect(kind)
@@ -178,8 +201,7 @@ def main():
             i,m=a.match
             if not base.ID.fullmatch(i):p.error('Invalid ID')
             base.api('admin/metadata',dict(base.get_metadata(i.split(':')[0],int(m)),id=i),admin=True);return
-        if a.movies:publish('movie',a.movies,a.recent)
-        if a.series:publish('series',a.series,a.recent)
+        publish_balanced(a.movies,a.series,a.recent)
         if a.enrich:base.enrich(a.enrich)
         if a.reconcile:
             for kind in ('movie','series'):reconcile(kind,a.reconcile)

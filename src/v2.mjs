@@ -22,8 +22,9 @@ export function movieList(r){
 export function cursorOK(source,cursor){return ['movie','series'].includes(source)&&typeof cursor==='string'&&(cursor===''||new RegExp(source==='movie'?'^[a-f0-9]{10}$':'^[a-f0-9]{12}$').test(cursor));}
 // Persistent conservative account-side reservation. Manual runs share the cap.
 export async function reserve(db,units){
+ if(!Number.isSafeInteger(units)||units<=0||units>75000)return null;
  const day=new Date().toISOString().slice(0,10);
- const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=85000 RETURNING units').bind(day,units).first();
+ const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=75000 RETURNING units').bind(day,units).first();
  return result?{day,units}:null;
 }
 export function latestStatement(db,row){const d=JSON.parse(row.details);const l=d.latest;if(row.kind!=='series'||d.v!==2)return null;
@@ -35,8 +36,8 @@ export function latestStatement(db,row){const d=JSON.parse(row.details);const l=
 export async function settle(db, reservation, results){
  if(!reservation||!results.length||results.some(r=>!Number.isSafeInteger(r?.meta?.rows_written)||r.meta.rows_written<0))return;
  const measured=results.reduce((n,r)=>n+r.meta.rows_written,0),used=Math.ceil(measured*1.3)+6;
- if(used===reservation.units)return;
- await db.prepare('UPDATE sync_budget SET units=MAX(0,units+?) WHERE day=?').bind(used-reservation.units,reservation.day).run();
+ if(used!==reservation.units)await db.prepare('UPDATE sync_budget SET units=MAX(0,units+?) WHERE day=?').bind(used-reservation.units,reservation.day).run();
+ return {measured,charged:used,reserved:reservation.units};
 }
 export async function packMetadata(full){
  const extra=JSON.stringify({overview:full.overview,cast:full.cast,director:full.director});

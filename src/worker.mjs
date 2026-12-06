@@ -99,13 +99,15 @@ export async function route(req,env){
      const mOld=movies.length?(await env.MOVIES.prepare(`SELECT id,digest FROM movie_files WHERE id IN (${movies.map(()=>'?').join(',')})`).bind(...movies.map(r=>r.id)).all()).results:[];const mDig=new Map(mOld.map(r=>[r.id,r.digest]));const mUpdates=movies.filter(r=>mDig.get(r.id)!==r.digest);
      const ranked=updates.length?(await db.prepare(`SELECT id,COUNT(*) AS n FROM title_genres WHERE id IN (${updates.map(()=>'?').join(',')}) GROUP BY id`).bind(...updates.map(r=>r.id)).all()).results:[];
      if((updates.length&&await storageFull(db))||(mUpdates.length&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
+     const missing=rows.length?(await db.prepare(`SELECT id FROM sync_missing WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).all()).results:[];
+     if(b.recent&&!updates.length&&!mUpdates.length&&!missing.length)return json({ok:true,accepted:rows.length,changed:0,filesChanged:0,cursor:b.after,accounting:{measured:0,charged:0,reserved:0}});
      const reservation=await reserve(db,32*updates.length+6*ranked.reduce((n,r)=>n+r.n,0)+4*mUpdates.length+4);if(!reservation)return json({error:'Daily sync budget reserved'},423);
      const writeResults=[];if(mUpdates.length)writeResults.push(...await env.MOVIES.batch(mUpdates.map(m=>env.MOVIES.prepare('INSERT INTO movie_files(id,digest,files,truncated) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest,files=excluded.files,truncated=excluded.truncated WHERE digest<>excluded.digest').bind(m.id,m.digest,m.files,m.truncated))));
      const statements=updates.flatMap(r=>[db.prepare(upsert).bind(r.id,r.kind,r.title,r.year,r.count,r.hits,r.added,r.details,r.digest,now),latestStatement(db,r)].filter(Boolean));
-     if(rows.length)statements.push(db.prepare(`DELETE FROM sync_missing WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)));
+     if(missing.length)statements.push(db.prepare(`DELETE FROM sync_missing WHERE id IN (${missing.map(()=>'?').join(',')})`).bind(...missing.map(r=>r.id)));
      if(!b.recent)statements.push(db.prepare('INSERT INTO sync_cursor(source,cursor,cycles) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor,cycles=cycles+excluded.cycles').bind(source,b.after,b.after===''?1:0));
-     if(statements.length)writeResults.push(...await db.batch(statements));await settle(db,reservation,writeResults);
-     return json({ok:true,accepted:rows.length,changed:updates.length,filesChanged:mUpdates.length,cursor:b.after});
+     if(statements.length)writeResults.push(...await db.batch(statements));const accounting=await settle(db,reservation,writeResults);
+     return json({ok:true,accepted:rows.length,changed:updates.length,filesChanged:mUpdates.length,cursor:b.after,accounting:accounting||null});
    }
    if(p==='/api/sync/upsert'&&req.method==='POST'){
      if(env.MOVIES)return json({error:'Use v2 sync'},409);const b=await body(req);if(!Array.isArray(b.rows)||b.rows.length<1||b.rows.length>25)return json({error:'1–25 rows required'},400);
