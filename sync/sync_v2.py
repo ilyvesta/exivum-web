@@ -76,10 +76,20 @@ def title_page(parts,kind,cursor,n):
                     for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
     return [(k,merged[k]) for k in sorted(merged)[:n]]
 
+def detail_filter(kind, field, ids):
+    query={field:{'$in':ids}}
+    if kind=='movie':
+        # Same conservative policy as FilmBot's media_reference.selectable:
+        # unknown is not failure; a missing/mismatched source may have a saved ID.
+        # Filter on MongoDB, so reusable Telegram IDs never enter the web publisher.
+        query['$or']=[{'source_state':{'$nin':['missing','mismatch']}},
+                      {'tg_file_id':{'$type':'string','$ne':''}}]
+    return query
+
 def load_details(parts,kind,ids):
     by=defaultdict(list);overflow=set();coll,field,fields=('files','f',FILM_FIELDS) if kind=='movie' else ('series_files','sid',SERIES_FIELDS)
     for db in parts:
-        with db[coll].find({field:{'$in':ids}},{k:1 for k in fields},batch_size=250,max_time_ms=60000) as cur:
+        with db[coll].find(detail_filter(kind,field,ids),{k:1 for k in fields},batch_size=250,max_time_ms=60000) as cur:
             for d in cur:
                 k=d[field]
                 if len(by[k])<20000:by[k].append(d)
