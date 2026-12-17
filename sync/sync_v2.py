@@ -2,7 +2,7 @@
 """Bounded read-only MongoDB publisher; remote checkpoints survive ephemeral runners.
 Only run for media the operator is authorized to distribute. No user/channel/message IDs.
 """
-import argparse, json, re, time, sys
+import argparse, json, os, re, time, sys
 from collections import defaultdict
 import sync_catalogue as base
 
@@ -127,22 +127,49 @@ def send_batch(parts,kind,pairs,before,recent=False):
         print(f'{kind} {"recent" if recent else "sweep"}: accepted={result.get("accepted",0)} changed={result.get("changed",0)} files_changed={result.get("filesChanged",0)} accounting={result.get("accounting")} cursor={after}',flush=True)
     return result
 
-def recent_pairs(parts,kind,n):
-    # Indexed recent-title reads plus recent series uploads (legacy seconds and newer nanoseconds).
-    coll='films' if kind=='movie' else 'series_shows';field='ts' if kind=='movie' else 'added';found=set();now=time.time()
+def newest_ids(scores,limit):
+    return sorted(scores,key=lambda k:(-scores[k],k))[:limit]
+
+def recovery_channel():
+    # Private configuration only; never publish or log the channel identifier.
+    value=os.getenv('FILM_RECOVERY_CHANNEL','').strip()
+    if not value:return None
+    if not re.fullmatch(r'-100\d{7,12}',value):
+        raise ValueError('Invalid FILM_RECOVERY_CHANNEL configuration')
+    return int(value)
+
+def recent_recovery_ids(parts,n,channel):
+    if channel is None or n<=0:return []
+    scores={}
+    # Use FilmBot's existing (c,m) index. At most 800 file rows per cluster.
+    # This is a recent sample, not a complete change feed; full sweep remains.
     for db in parts:
-        for d in db[coll].find({field:{'$gte':int(now-7*86400)}},{'_id':1},max_time_ms=30000).sort(field,-1).limit(n):found.add(d['_id'])
+        for d in db.files.find({'c':channel},{'f':1,'m':1,'_id':0},max_time_ms=30000).sort('m',-1).limit(min(n*8,800)):
+            fid=d.get('f')
+            if isinstance(fid,str) and re.fullmatch(r'[a-f0-9]{10}',fid):
+                scores[fid]=max(scores.get(fid,0),base.integer(d.get('m')))
+    return newest_ids(scores,n)
+
+def recent_pairs(parts,kind,n):
+    # Preserve recency instead of truncating lexicographically sorted hash IDs.
+    coll='films' if kind=='movie' else 'series_shows';field='ts' if kind=='movie' else 'added';scores={};now=time.time()
+    for db in parts:
+        for d in db[coll].find({field:{'$gte':int(now-7*86400)}},{'_id':1,field:1},max_time_ms=30000).sort(field,-1).limit(n):
+            k=d['_id'];scores[k]=max(scores.get(k,0),stamp(d.get(field)))
         if kind=='series':
             for low,high in [(int(now-2*86400),int(now)+1),(int((now-2*86400)*1e9),int((now+1)*1e9))]:
-                for d in db.series_files.find({'indexed_at':{'$gte':low,'$lte':high}},{'sid':1,'_id':0},max_time_ms=30000).sort('indexed_at',-1).limit(n*4):
-                    if d.get('sid'):found.add(d['sid'])
-    # Bounded, deterministic; prioritize recent upload candidates within each source query.
-    ids=sorted(found)[:n*2];merged={}
+                for d in db.series_files.find({'indexed_at':{'$gte':low,'$lte':high}},{'sid':1,'indexed_at':1,'_id':0},max_time_ms=30000).sort('indexed_at',-1).limit(n*4):
+                    if d.get('sid'):
+                        k=d['sid'];scores[k]=max(scores.get(k,0),stamp(d.get('indexed_at')))
+    recovered=recent_recovery_ids(parts,n,recovery_channel()) if kind=='movie' else []
+    # Reserve up to n slots for recovered historical titles, then fill remaining
+    # slots with ordinary recent titles. Never increase the existing 2*n cap.
+    ids=list(dict.fromkeys(recovered+newest_ids(scores,n*2)))[:n*2];merged={}
     for db in parts:
         for d in db[coll].find({'_id':{'$in':ids}},max_time_ms=30000):
             k=d['_id'];old=merged.setdefault(k,d)
             for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
-    return sorted(merged.items())
+    return [(k,merged[k]) for k in ids if k in merged]
 
 def publish_pages(kind,limit,recent):
     parts=base.connect(kind)
