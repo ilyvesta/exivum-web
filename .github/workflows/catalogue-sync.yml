@@ -32,6 +32,7 @@ jobs:
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
           FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
           FILM_DB: ${{ secrets.FILM_DB }}
+          FILM_RECOVERY_CHANNEL: ${{ secrets.FILM_RECOVERY_CHANNEL }}
           SERIES_MONGO_URI: ${{ secrets.SERIES_MONGO_URI }}
           SERIES_DB: ${{ secrets.SERIES_DB }}
           SERIES_MONGO_URI_2: ${{ secrets.SERIES_MONGO_URI_2 }}
