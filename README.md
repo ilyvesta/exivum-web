@@ -80,3 +80,7 @@ Other boundaries: movie release lists follow FilmBot's last-observed source sele
 ## 8. Rollback
 
 Disable scheduled import (`EXIVUM_SYNC_ENABLED=no`); stop any active sync safely. Revert the GitHub deployment commit or restore the previous Worker version. Keep the additive tables and second database rather than deleting data. Do not run the original sync workflow against a v2 deployment. The new website defaults to old series links, so if SeriesBot patch needs rollback, set `SERIES_WEB_LINKS=no` first. Actual production deployment and live integrations still need the smoke tests above.
+
+### Film catalogue integrity monitoring
+
+The separate **Film catalogue integrity audit** workflow can be run manually after merging, or scheduled daily at 03:13 UTC (04:13 WAT) by setting the repository Actions variable `FILM_INTEGRITY_AUDIT_ENABLED=yes`. It reuses the existing `FILM_MONGO_URI` and `FILM_DB` secrets; use read-only credentials. It reports aggregate counts only: orphan files, film/file count mismatches, estimated empty identities, revived retired identities, and suspected promotional labels. It never modifies MongoDB, Cloudflare D1, Telegram, or recovery state. Queries have bounded timeouts and observations are non-transactional, so confirm any structural discrepancy before repairs. Promo-pattern warnings are evidence for review, not automatic merge decisions. A clean audit does not guarantee title accuracy or media deliverability.
