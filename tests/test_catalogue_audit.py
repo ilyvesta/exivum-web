@@ -1,9 +1,10 @@
+import re
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"sync"))
-from audit_catalogue import audit,needs_review,TIME_MS
+from audit_catalogue import audit,needs_review,TIME_MS,PROMO,RETIRED_PIPELINE
 
 class CatalogueAuditTests(unittest.TestCase):
     def test_clean_structural_counts_and_promo_warning(self):
@@ -18,6 +19,15 @@ class CatalogueAuditTests(unittest.TestCase):
         self.assertEqual(result["identities_without_files_estimate"],0)
         self.assertFalse(needs_review(result))
         self.assertEqual(db.files.aggregate.call_args.kwargs["maxTimeMS"],TIME_MS)
+
+    def test_monitoring_covers_nonredirect_retirements_and_review_labels(self):
+        # Every archived source is checked, even when its historical redirect is null.
+        self.assertEqual(RETIRED_PIPELINE[0],{"$match":{"_id":{"$regex":"^film-v6-retired:[0-9a-f]{10}$"}}})
+        for title in ("CC Raya and the Last Dragon","CK ™ June","WMR The Godfather",
+                      "HEVC Moviesz Gully Boy","x265 E4E Deadpool 2","mfmixdub Tube"):
+            self.assertIsNotNone(re.match(PROMO,title,re.I),title)
+        for title in ("I'm Still Here","IM Your Venus","The E4E Story","CC"):
+            self.assertIsNone(re.match(PROMO,title,re.I),title)
 
     def test_anomalies_reported(self):
         db=MagicMock()

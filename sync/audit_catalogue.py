@@ -5,7 +5,8 @@ import sys
 from sync_catalogue import connect
 
 TIME_MS=120000
-PROMO=r'^(?:E4E(?: Rockers)? |αнмα∂ ғαιвεяs |MM (?:New|Links|Linkz|Old) |Tamil LinkzZ |telugu moviez |TROLLDCOMPANY )'
+# Short labels (CC/CK/WMR) are intentionally review-only, not parser rules.
+PROMO=r'^(?:x265 E4E |E4E(?: Rockers)? |αнмα∂ ғαιвεяs |MM (?:New|Links|Linkz|Old) |Tamil LinkzZ |telugu moviez |TROLLDCOMPANY |CC |CK |WMR |HEVC Moviesz |mfmixdub |mfmixsouth )'
 
 FILE_PIPELINE=[
     {"$group":{"_id":"$f","actual":{"$sum":1}}},
@@ -17,7 +18,7 @@ FILE_PIPELINE=[
         "identities":{"$sum":1},"files":{"$sum":"$actual"}}}
 ]
 RETIRED_PIPELINE=[
-    {"$match":{"_id":{"$regex":"^film-v6-retired:"},"target":{"$type":"string"}}},
+    {"$match":{"_id":{"$regex":"^film-v6-retired:[0-9a-f]{10}$"}}},
     {"$project":{"oldId":{"$substrBytes":["$_id",16,10]}}},
     {"$lookup":{"from":"films","localField":"oldId","foreignField":"_id","as":"old"}},
     {"$unwind":"$old"},
