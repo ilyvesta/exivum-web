@@ -1,0 +1,26 @@
+name: Film catalogue integrity audit
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13 3 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: film-catalogue-integrity-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || vars.FILM_INTEGRITY_AUDIT_ENABLED == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Audit catalogue (read only)
+        env:
+          FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
+          FILM_DB: ${{ secrets.FILM_DB }}
+        run: python sync/audit_catalogue.py
