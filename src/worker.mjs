@@ -27,7 +27,7 @@ const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.0.0',movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.2.0',movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p==='/api/titles'&&req.method==='GET'){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
    const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0));let where=[],args=[];
@@ -86,16 +86,16 @@ export async function route(req,env){
      writes.push(...await db.batch(statements));await settle(db,reservation,writes);return json({ok:true,deleted:confirmed.length,cursor:after});
    }
    if(p==='/api/sync/v2'&&req.method==='POST'){
-     const b=await body(req),source=b.source;
-     if(!cursorOK(source,b.before)||!cursorOK(source,b.after)||!Array.isArray(b.rows)||b.rows.length>20||!Array.isArray(b.movies)||b.movies.length>20||(!b.recent&&b.after!==''&&b.after<=b.before))return json({error:'Invalid checkpoint batch'},400);
+     const b=await body(req),source=b.source,titleOnly=b.titleOnly===true;
+     if((b.titleOnly!==undefined&&typeof b.titleOnly!=='boolean')||(titleOnly&&source!=='movie')||!cursorOK(source,b.before)||!cursorOK(source,b.after)||!Array.isArray(b.rows)||b.rows.length>(titleOnly?40:20)||!Array.isArray(b.movies)||b.movies.length>20||(!b.recent&&b.after!==''&&b.after<=b.before))return json({error:'Invalid checkpoint batch'},400);
      const rows=b.rows.map(cleanRow),movies=b.movies.map(movieList);
-     if(rows.some(r=>r.kind!==source)||new Set(rows.map(r=>r.id)).size!==rows.length||source==='series'&&movies.length||source==='movie'&&(movies.length!==rows.length||new Set(movies.map(r=>r.id)).size!==movies.length||movies.some(m=>!rows.some(r=>r.id===m.id))))return json({error:'Invalid source batch'},400);
+     if(rows.some(r=>r.kind!==source)||new Set(rows.map(r=>r.id)).size!==rows.length||(source==='series'||titleOnly)&&movies.length||source==='movie'&&!titleOnly&&(movies.length!==rows.length||new Set(movies.map(r=>r.id)).size!==movies.length||movies.some(m=>!rows.some(r=>r.id===m.id))))return json({error:'Invalid source batch'},400);
      if(!b.recent&&rows.some(r=>r.id.split(':')[1]<=b.before||r.id.split(':')[1]>b.after))return json({error:'Invalid row range'},400);
      const old=await db.prepare('SELECT cursor FROM sync_cursor WHERE source=?').bind(source).first();
      if(!b.recent&&(old?.cursor||'')!==b.before)return json({error:'Checkpoint changed; restart sync'},409);
-     if(source==='movie'&&!env.MOVIES)return json({error:'Movie database missing'},503);
-     const changed=rows.length?(await db.prepare(`SELECT id,digest FROM titles WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).all()).results:[];
-     const oldDig=new Map(changed.map(r=>[r.id,r.digest]));const updates=rows.filter(r=>oldDig.get(r.id)!==r.digest);
+     if(source==='movie'&&!titleOnly&&!env.MOVIES)return json({error:'Movie database missing'},503);
+     const changed=rows.length?(await db.prepare(`SELECT id,digest,title,year,count,hits,added FROM titles WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).all()).results:[];
+     const oldRows=new Map(changed.map(r=>[r.id,r]));const updates=rows.filter(r=>{const old=oldRows.get(r.id);return !old||(titleOnly?['title','year','count','hits','added'].some(k=>old[k]!==r[k]):old.digest!==r.digest);});
      const mOld=movies.length?(await env.MOVIES.prepare(`SELECT id,digest FROM movie_files WHERE id IN (${movies.map(()=>'?').join(',')})`).bind(...movies.map(r=>r.id)).all()).results:[];const mDig=new Map(mOld.map(r=>[r.id,r.digest]));const mUpdates=movies.filter(r=>mDig.get(r.id)!==r.digest);
      const ranked=updates.length?(await db.prepare(`SELECT id,COUNT(*) AS n FROM title_genres WHERE id IN (${updates.map(()=>'?').join(',')}) GROUP BY id`).bind(...updates.map(r=>r.id)).all()).results:[];
      if((updates.length&&await storageFull(db))||(mUpdates.length&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
@@ -103,7 +103,7 @@ export async function route(req,env){
      if(b.recent&&!updates.length&&!mUpdates.length&&!missing.length)return json({ok:true,accepted:rows.length,changed:0,filesChanged:0,cursor:b.after,accounting:{measured:0,charged:0,reserved:0}});
      const reservation=await reserve(db,32*updates.length+6*ranked.reduce((n,r)=>n+r.n,0)+4*mUpdates.length+4);if(!reservation)return json({error:'Daily sync budget reserved'},423);
      const writeResults=[];if(mUpdates.length)writeResults.push(...await env.MOVIES.batch(mUpdates.map(m=>env.MOVIES.prepare('INSERT INTO movie_files(id,digest,files,truncated) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest,files=excluded.files,truncated=excluded.truncated WHERE digest<>excluded.digest').bind(m.id,m.digest,m.files,m.truncated))));
-     const statements=updates.flatMap(r=>[db.prepare(upsert).bind(r.id,r.kind,r.title,r.year,r.count,r.hits,r.added,r.details,r.digest,now),latestStatement(db,r)].filter(Boolean));
+     const statements=updates.flatMap(r=>[db.prepare(titleOnly?upsert.replace('details=excluded.details','details=titles.details'):upsert).bind(r.id,r.kind,r.title,r.year,r.count,r.hits,r.added,titleOnly?'{}':r.details,r.digest,now),latestStatement(db,r)].filter(Boolean));
      if(missing.length)statements.push(db.prepare(`DELETE FROM sync_missing WHERE id IN (${missing.map(()=>'?').join(',')})`).bind(...missing.map(r=>r.id)));
      if(!b.recent)statements.push(db.prepare('INSERT INTO sync_cursor(source,cursor,cycles) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor,cycles=cycles+excluded.cycles').bind(source,b.after,b.after===''?1:0));
      if(statements.length)writeResults.push(...await db.batch(statements));const accounting=await settle(db,reservation,writeResults);

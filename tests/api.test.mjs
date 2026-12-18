@@ -27,3 +27,34 @@ test('storage threshold prevents writes when D1 reports size',async()=>{const e=
 
 test('seed shortlist is bounded, protected and only pending',async()=>{const e=v2env();await publish(e,'movie',[row],[movie]);await publish(e,'series',[v2series],[]);assert.equal((await call(e,'sync/pending?id='+row.id)).status,401);const pending=await (await call(e,'sync/pending?id='+row.id,undefined,token)).json();assert.deepEqual(pending.items.map(x=>x.id),[row.id]);assert.equal((await call(e,'sync/pending?id=bad',undefined,token)).status,400);await call(e,'sync/metadata',{id:row.id,digest:row.digest,status:'review'},token);assert.deepEqual((await (await call(e,'sync/pending?id='+row.id,undefined,token)).json()).items,[]);assert.ok((await (await call(e,'sync/pending?order=popular',undefined,token)).json()).items.some(x=>x.id===series.id))});
 test('decade filter and exact year take precedence',async()=>{const e=env();await add(e,[row,{...series,year:2012}]);assert.deepEqual((await (await call(e,'titles?decade=2010')).json()).items.map(x=>x.id),[series.id]);assert.deepEqual((await (await call(e,'titles?decade=2010&year=2020')).json()).items.map(x=>x.id),[row.id])});
+test('title-only import supports search without a release blob, retains full data on replay, then backfills',async()=>{
+ const e=v2env(),titleOnly=(rows,before='',after=rows.at(-1)?.id.split(':')[1]||'',recent=false)=>call(e,'sync/v2',{source:'movie',rows,movies:[],before,after,recent,titleOnly:true},token);
+ const thin={...row,details:undefined,digest:'9'.repeat(64)};
+ assert.equal((await titleOnly([thin])).status,200);
+ const f=await (await call(e,'files/'+row.id)).json();assert.deepEqual(f,{ready:false,files:[],truncated:false});
+ assert.equal((await (await call(e,'titles?q=Sample')).json()).items[0].id,row.id);
+ assert.equal((await (await titleOnly([thin],'','123456789a',true)).json()).changed,0);
+ assert.equal((await publish(e,'movie',[row],[movie],'','123456789a',true)).status,200);
+ assert.equal((await (await call(e,'files/'+row.id)).json()).ready,true);
+ await call(e,'sync/metadata',{id:row.id,digest:row.digest,status:'matched',tmdb_id:1,meta:{genres:['Drama']}},token);
+ assert.equal((await (await titleOnly([thin],'','123456789a',true)).json()).changed,0);
+ assert.equal((await (await titleOnly([{...thin,hits:6,digest:'8'.repeat(64)}],'','123456789a',true)).json()).changed,1);
+ const detail=await (await call(e,'title/'+row.id)).json();assert.equal(detail.tmdb_id,1);assert.deepEqual(detail.details.qualities,['1080p']);assert.deepEqual((await (await call(e,'files/'+row.id)).json()).files,movie.files);
+ assert.equal((await titleOnly([], '123456789a','')).status,200);
+ assert.equal((await (await call(e,'sync/checkpoint?source=movie',undefined,token)).json()).cycles,1);
+});
+test('title-only validation, quota, and checkpoint protection',async()=>{
+ const e=v2env(),post=(source,rows,movies=[],extra={})=>call(e,'sync/v2',{source,rows,movies,before:'',after:rows.at(-1)?.id.split(':')[1]||'',titleOnly:true,...extra},token);
+ assert.equal((await post('series',[v2series])).status,400);
+ assert.equal((await post('movie',[row],[movie])).status,400);
+ assert.equal((await post('movie',[row],[],{before:'0000000000'})).status,409);
+ assert.equal((await post('movie',[row],[],{titleOnly:'yes'})).status,400);
+ const day=new Date().toISOString().slice(0,10);e.DB.sql.prepare('INSERT INTO sync_budget VALUES(?,75000)').run(day);
+ assert.equal((await post('movie',[row])).status,423);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,0);
+});
+test('title-only bounded pages of 40 can move the existing movie checkpoint',async()=>{
+ const e=v2env(),rows=Array.from({length:40},(_,i)=>({...row,id:'movie:'+String(i+1).padStart(10,'0'),title:'Example '+i,digest:String(i%10).repeat(64)}));
+ const batch={source:'movie',rows,movies:[],before:'',after:rows.at(-1).id.split(':')[1],titleOnly:true};
+ assert.equal((await call(e,'sync/v2',{...batch,rows:[...rows,{...row,id:'movie:9999999999'}]},token)).status,400);
+ assert.equal((await call(e,'sync/v2',batch,token)).status,200);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,40);assert.equal(e.MOVIES.sql.prepare('SELECT COUNT(*) n FROM movie_files').get().n,0);
+});

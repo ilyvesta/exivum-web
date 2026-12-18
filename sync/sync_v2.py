@@ -96,9 +96,16 @@ def load_details(parts,kind,ids):
                 else:overflow.add(k)
     return by,overflow
 
-def build(parts,kind,pairs):
+def build(parts,kind,pairs,title_only=False):
     rows=[];movies=[];ids=[k for k,d in pairs if base.identity(kind,d)]
     if not ids:return rows,movies
+    if title_only:
+        if kind!='movie':raise ValueError('Title-only is for movies')
+        for _,d in pairs:
+            row=base.identity(kind,d)
+            if row:
+                row['added']=stamp(row['added']);row['digest']=base.digest(row);rows.append(row)
+        return rows,movies
     by,overflow=load_details(parts,kind,ids)
     for k,d in pairs:
         row=base.identity(kind,d)
@@ -112,17 +119,18 @@ def build(parts,kind,pairs):
         row['added']=stamp(row['added']);row['digest']=base.digest(row);rows.append(row)
     return rows,movies
 
-def push(kind,before,after,rows,movies,recent=False):
+def push(kind,before,after,rows,movies,recent=False,title_only=False):
     b={'source':kind,'before':before,'after':after,'rows':rows,'movies':movies,'recent':recent}
+    if title_only:b['titleOnly']=True
     if len(json.dumps(b,ensure_ascii=False,separators=(',',':')).encode())>450000:raise ValueError('Split the batch before upload')
     return base.api('sync/v2',b)
 
-def send_batch(parts,kind,pairs,before,recent=False):
-    rows,movies=build(parts,kind,pairs);after=pairs[-1][0] if pairs else ''
+def send_batch(parts,kind,pairs,before,recent=False,title_only=False):
+    rows,movies=build(parts,kind,pairs,title_only);after=pairs[-1][0] if pairs else ''
     payload={'rows':rows,'movies':movies}
     if len(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode())>440000 and len(pairs)>1:
-        half=len(pairs)//2;send_batch(parts,kind,pairs[:half],before,recent);return send_batch(parts,kind,pairs[half:],pairs[half-1][0],recent)
-    result=push(kind,before,after,rows,movies,recent)
+        half=len(pairs)//2;send_batch(parts,kind,pairs[:half],before,recent,title_only);return send_batch(parts,kind,pairs[half:],pairs[half-1][0],recent,title_only)
+    result=push(kind,before,after,rows,movies,recent,title_only)
     if isinstance(result,dict):
         print(f'{kind} {"recent" if recent else "sweep"}: accepted={result.get("accepted",0)} changed={result.get("changed",0)} files_changed={result.get("filesChanged",0)} accounting={result.get("accounting")} cursor={after}',flush=True)
     return result
@@ -171,22 +179,22 @@ def recent_pairs(parts,kind,n):
             for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
     return [(k,merged[k]) for k in ids if k in merged]
 
-def publish_pages(kind,limit,recent,first_sweep_only=False):
+def publish_pages(kind,limit,recent,first_sweep_only=False,title_only=False):
     parts=base.connect(kind)
     try:
         if recent:
             pairs=recent_pairs(parts,kind,recent)
             for off in range(0,len(pairs),10):
-                send_batch(parts,kind,pairs[off:off+10],'',True)
+                send_batch(parts,kind,pairs[off:off+10],'',True,title_only)
                 yield
         checkpoint=base.api('sync/checkpoint?source='+kind)
         if first_sweep_only and checkpoint.get('cycles',0)>0:
             print(kind,'initial sweep complete; recent updates maintained');return
         cursor=checkpoint['cursor'];done=0
         while done<limit:
-            pairs=title_page(parts,kind,cursor,min(20,limit-done))
-            if not pairs:push(kind,cursor,'',[],[]);print(kind,'completed sweep');break
-            send_batch(parts,kind,pairs,cursor);cursor=pairs[-1][0];done+=len(pairs)
+            pairs=title_page(parts,kind,cursor,min(40 if title_only else 20,limit-done))
+            if not pairs:push(kind,cursor,'',[],[],title_only=title_only);print(kind,'completed sweep');break
+            send_batch(parts,kind,pairs,cursor,title_only=title_only);cursor=pairs[-1][0];done+=len(pairs)
             print(kind,'scanned',done,'titles; durable cursor',cursor,flush=True)
             yield
     finally:
@@ -195,11 +203,11 @@ def publish_pages(kind,limit,recent,first_sweep_only=False):
 def publish(kind,limit,recent):
     for _ in publish_pages(kind,limit,recent):pass
 
-def publish_balanced(movies,series,recent,first_sweep_only=False):
+def publish_balanced(movies,series,recent,first_sweep_only=False,movie_title_only=False):
     # Alternate pages; alternate first source each UTC day to avoid persistent priority.
     specs=[('movie',movies),('series',series)]
     if int(time.time()//86400)%2:specs.reverse()
-    active=[publish_pages(kind,limit,recent,first_sweep_only) for kind,limit in specs if limit]
+    active=[publish_pages(kind,limit,recent,first_sweep_only,movie_title_only and kind=='movie') for kind,limit in specs if limit]
     generators=active[:]
     try:
         while active:
@@ -233,10 +241,15 @@ def reconcile(kind,batches):
         for db in parts:db.client.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');p.add_argument('--first-sweep-only',action='store_true');p.add_argument('--seed-dir');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');p.add_argument('--first-sweep-only',action='store_true');p.add_argument('--seed-dir');p.add_argument('--movie-title-first',action='store_true',help='Import movie titles without releases until both initial title sweeps finish');a=p.parse_args()
     if not base.env('EXIVUM_URL').startswith('https://'):p.error('HTTPS required')
-    if not (0<=a.movies<=4000 and 0<=a.series<=2000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
+    if not (0<=a.movies<=8000 and 0<=a.series<=2000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
     try:
+        if a.movie_title_first and a.movies:
+            # Deployment can lag a main-branch workflow push. Do not fall back
+            # to reading/uploading releases against an older Worker.
+            if not base.api('health').get('movieTitleOnly'):
+                print('Title-first Worker deployment pending; no import performed.');return
         if a.match:
             i,m=a.match
             if not base.ID.fullmatch(i):p.error('Invalid ID')
@@ -245,10 +258,13 @@ def main():
             from metadata_seed import enrich_priority
             enrich_priority(a.enrich,a.seed_dir)
         first_only=False
-        if a.first_sweep_only:
+        if a.first_sweep_only or a.movie_title_first:
             checkpoints=[base.api('sync/checkpoint?source='+kind) for kind in ('movie','series')]
             first_only=not all(c.get('cycles',0)>0 for c in checkpoints)
-        publish_balanced(a.movies,a.series,a.recent,first_only)
+        title_only=a.movie_title_first and first_only
+        if title_only:print('Title-first phase: movie release lists deferred; existing releases preserved.',flush=True)
+        elif a.movie_title_first:print('Title coverage sweeps complete: release backfill and maintenance phase.',flush=True)
+        publish_balanced(a.movies,a.series,a.recent,first_only,title_only)
         if a.reconcile:
             for kind in ('movie','series'):reconcile(kind,a.reconcile)
     except RuntimeError as e:
