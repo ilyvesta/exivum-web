@@ -14,6 +14,9 @@ on:
     - cron: '23 */4 * * *'
 permissions:
   contents: read
+env:
+  # Owner confirmed non-commercial use; opt out immediately with TMDB_ENABLED=no.
+  TMDB_ENABLED: ${{ vars.TMDB_ENABLED == 'no' && 'no' || 'yes' }}
 concurrency:
   group: exivum-catalogue-sync
   cancel-in-progress: false
@@ -29,8 +32,28 @@ jobs:
           python-version: '3.12'
       - name: Install dependencies
         run: pip install -r sync/requirements.txt
+      - name: Verify TMDB credentials and permitted attribution
+        id: tmdb
+        if: env.TMDB_ENABLED == 'yes'
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+        run: |
+          set -eu
+          ready=no
+          # Never start TMDB requests before the attribution is publicly deployed.
+          logo=$(curl --fail --silent --max-time 20 "${EXIVUM_URL%/}/tmdb-logo.svg" | sha256sum | cut -d' ' -f1) || logo=missing
+          if [ "$logo" != d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b ] || ! curl --fail --silent --max-time 20 "${EXIVUM_URL%/}/" | grep -q 'src="/tmdb-logo.svg"'; then
+            echo '::warning::TMDB attribution deployment not ready; import continues without enrichment.'
+          elif [ -n "$TMDB_READ_TOKEN" ]; then
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 --header "Authorization: Bearer $TMDB_READ_TOKEN" https://api.themoviedb.org/3/configuration || true)
+            if [ "$status" = 200 ]; then ready=yes; else echo "::warning::TMDB credential check failed (HTTP $status); import continues without enrichment."; fi
+          else
+            echo '::warning::TMDB_READ_TOKEN is not configured; import continues without enrichment.'
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - name: Fetch pinned verified identity registries
-        if: vars.TMDB_ENABLED == 'yes'
+        if: steps.tmdb.outputs.ready == 'yes'
         run: |
           mkdir -p .metadata-seeds
           curl --fail --location --max-time 45 --max-filesize 8000000 https://raw.githubusercontent.com/ilyvesta/filmbot/c63bc77a358d82dac1db8f742119a03642973afd/movie-metadata.json -o .metadata-seeds/movie-metadata.json || rm -f .metadata-seeds/movie-metadata.json
@@ -47,7 +70,7 @@ jobs:
           SERIES_MONGO_URI_2: ${{ secrets.SERIES_MONGO_URI_2 }}
           SERIES_DB_2: ${{ secrets.SERIES_DB_2 }}
           TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
-          TMDB_ENABLED: ${{ vars.TMDB_ENABLED }}
+          TMDB_ENABLED: ${{ steps.tmdb.outputs.ready == 'yes' && 'yes' || 'no' }}
           RECONCILE_ENABLED: ${{ vars.EXIVUM_RECONCILE_ENABLED }}
           MODE: ${{ inputs.mode || 'import' }}
         run: |
@@ -55,7 +78,7 @@ jobs:
           if [ "$MODE" = test ]; then
             python sync/sync_v2.py --movies 10 --series 10
           elif [ "$MODE" = metadata ]; then
-            [ "$TMDB_ENABLED" = yes ] || { echo "TMDB enrichment is disabled; confirm permitted use and attribution first."; exit 1; }
+            [ "$TMDB_ENABLED" = yes ] || { echo "TMDB enrichment is paused or credentials failed verification. Check TMDB_ENABLED and TMDB_READ_TOKEN."; exit 1; }
             python sync/sync_v2.py --movies 0 --series 0 --enrich 250 --seed-dir .metadata-seeds
           else
             enrich=0; reconcile=0
