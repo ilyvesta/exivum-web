@@ -1,0 +1,24 @@
+import json,pathlib,sys,tempfile,unittest
+from unittest.mock import patch
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"sync"))
+import metadata_seed as m
+class MetadataSeedTests(unittest.TestCase):
+ def test_verified_seed_only_matches_exact_identity_and_year(self):
+  with tempfile.TemporaryDirectory() as path:
+   p=pathlib.Path(path)
+   (p/"movie-metadata.json").write_text(json.dumps({"123456789a":{"title":"Amélie","year":2001,"tmdb":1},"123456789b":{"title":"Other","year":2002,"tmdb":2},"123456789c":{"title":"Also Other","year":2003,"tmdb":2}}))
+   seeds=m.read_seeds(path)
+   self.assertEqual(set(seeds),{"movie:123456789a"})
+   row={"id":"movie:123456789a","title":"Amelie","year":2001}
+   self.assertEqual(m.verified_id(row,seeds),1)
+   self.assertIsNone(m.verified_id(dict(row,year=2002),seeds))
+   self.assertIsNone(m.verified_id(dict(row,title="Another title"),seeds))
+ def test_verified_id_bypasses_search_but_not_digest_guard(self):
+  row={"id":"movie:123456789a","kind":"movie","year":2020,"title":"Film","digest":"x"}
+  seed={row["id"]:{"title":"Film","year":2020,"tmdb":4}}
+  with patch.object(m.base,"tmdb") as search,patch.object(m.base,"get_metadata",return_value={"status":"matched","tmdb_id":4}) as meta,patch.object(m.base,"api",return_value={"changed":1}) as api,patch.object(m.time,"sleep"):
+   self.assertEqual(m.enrich_one(row,seed),(True,True))
+   search.assert_not_called();meta.assert_called_once_with("movie",4)
+   self.assertEqual(api.call_args.args[1]["digest"],"x")
+ def test_missing_seed_dir_is_safe(self):
+  self.assertEqual(m.read_seeds(None),{})

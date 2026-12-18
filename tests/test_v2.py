@@ -17,11 +17,16 @@ class V2Tests(unittest.TestCase):
    m.publish('movie',2,0);self.assertEqual(page.call_args_list[0].args[2],'1234567890');self.assertEqual(page.call_args_list[1].args[2],'123456789a');self.assertEqual(push.call_args.args,('movie','123456789a','',[],[]))
  def test_balanced_pages(self):
   seen=[]
-  def pages(kind,limit,recent):
+  def pages(kind,limit,recent,first_sweep_only=False):
    for i in range(limit):seen.append((kind,i));yield
   with patch.object(m,'publish_pages',side_effect=pages),patch.object(m.time,'time',return_value=0):
    m.publish_balanced(3,2,0)
   self.assertEqual(seen,[('movie',0),('series',0),('movie',1),('series',1),('movie',2)])
  def test_file_cap(self):
   rows,trunc=m.movie_files([{'_id':f'ID_{i}','n':'x'*500,'z':10} for i in range(1200)]);self.assertTrue(trunc);self.assertLess(len(rows),1000)
+ def test_completed_initial_sweep_preserves_recent_updates(self):
+  db=type('DB',(),{'client':type('C',(),{'close':lambda s:None})()})();
+  with patch.object(m.base,'connect',return_value=[db]),patch.object(m.base,'api',return_value={'cursor':'','cycles':1}),patch.object(m,'recent_pairs',return_value=[('123456789a',{})]),patch.object(m,'send_batch') as send,patch.object(m,'title_page') as page:
+   list(m.publish_pages('movie',200,1,True))
+   send.assert_called_once();page.assert_not_called()
 if __name__=='__main__':unittest.main()

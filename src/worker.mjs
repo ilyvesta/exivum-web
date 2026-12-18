@@ -32,7 +32,7 @@ export async function route(req,env){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
    const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0));let where=[],args=[];
    if(kind==='anime')where.push('anime=1');else if(['movie','series'].includes(kind)){where.push('kind=?');args.push(kind);}
-   const year=Number(u.searchParams.get('year'));if(Number.isInteger(year)&&year>=1870&&year<=2200){where.push('year=?');args.push(year);}
+   const year=Number(u.searchParams.get('year')),decade=Number(u.searchParams.get('decade'));if(Number.isInteger(year)&&year>=1870&&year<=2200){where.push('year=?');args.push(year);}else if(Number.isInteger(decade)&&decade>=1870&&decade<=2190&&decade%10===0){where.push('year BETWEEN ? AND ?');args.push(decade,decade+9);}
    const genre=(u.searchParams.get('genre')||'').slice(0,60);
    if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
@@ -117,7 +117,15 @@ export async function route(req,env){
      const b=await body(req);if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>25||!b.ids.every(x=>ID.test(x)))return json({error:'Invalid IDs'},400);if(env.MOVIES){if(!await reserve(db,120*b.ids.length+4))return json({error:'Daily sync budget reserved'},423);const deletes=b.ids.filter(id=>MOVIE.test(id));await env.MOVIES.batch([...deletes.map(id=>env.MOVIES.prepare('DELETE FROM movie_files WHERE id=?').bind(id)),...b.ids.map(id=>env.MOVIES.prepare('DELETE FROM title_extra WHERE id=?').bind(id))]);}await db.batch(b.ids.map(id=>db.prepare('DELETE FROM titles WHERE id=?').bind(id)));return json({ok:true});
    }
    if((p==='/api/sync/pending'||p==='/api/admin/review')&&req.method==='GET'){
-     const status=admin?'review':'pending';return json({items:(await db.prepare(`SELECT id,kind,title,year,digest,checked FROM titles WHERE status=? AND override=0 ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
+     const status=admin?'review':'pending';
+     const ids=u.searchParams.getAll('id');
+     if(ids.length&&(admin||ids.length>60||ids.some(id=>!ID.test(id))||new Set(ids).size!==ids.length))return json({error:'Invalid seed candidates'},400);
+     const order=u.searchParams.get('order');
+     const columns='id,kind,title,year,digest,checked';
+     // Only bounded, authenticated pending reads; verified IDs never override review or manual matches.
+     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
+     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND id IN (SELECT id FROM titles ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
+     return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
    }
    if((p==='/api/sync/metadata'||p==='/api/admin/metadata')&&req.method==='POST'){
      const b=await body(req);if(!ID.test(b.id)||!['matched','review','pending'].includes(b.status)||(!admin&&!/^[a-f0-9]{64}$/.test(b.digest||'')))return json({error:'Invalid metadata'},400);

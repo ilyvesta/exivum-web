@@ -3,10 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'test = 10 per source; import = bounded production batch'
+        description: 'test = 10 per source; import = bounded production batch; metadata = approved enrichment only'
         type: choice
-        options: [test, import]
+        options: [test, import, metadata]
         default: test
+  push:
+    branches: [main]
+    paths: ['.github/workflows/catalogue-sync.yml']
   schedule:
     - cron: '23 */4 * * *'
 permissions:
@@ -18,7 +21,7 @@ jobs:
   sync:
     if: github.event_name == 'workflow_dispatch' || vars.EXIVUM_SYNC_ENABLED == 'yes'
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +29,12 @@ jobs:
           python-version: '3.12'
       - name: Install dependencies
         run: pip install -r sync/requirements.txt
+      - name: Fetch pinned verified identity registries
+        if: vars.TMDB_ENABLED == 'yes'
+        run: |
+          mkdir -p .metadata-seeds
+          curl --fail --location --max-time 45 --max-filesize 8000000 https://raw.githubusercontent.com/ilyvesta/filmbot/c63bc77a358d82dac1db8f742119a03642973afd/movie-metadata.json -o .metadata-seeds/movie-metadata.json || rm -f .metadata-seeds/movie-metadata.json
+          curl --fail --location --max-time 45 --max-filesize 8000000 https://raw.githubusercontent.com/ilyvesta/seriesbot/af5eec2609dc299e1e97f6fa2ecbe69a0c4c02af/series-metadata.json -o .metadata-seeds/series-metadata.json || rm -f .metadata-seeds/series-metadata.json
       - name: Synchronize catalogue
         env:
           EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
@@ -45,9 +54,12 @@ jobs:
           set -eu
           if [ "$MODE" = test ]; then
             python sync/sync_v2.py --movies 10 --series 10
+          elif [ "$MODE" = metadata ]; then
+            [ "$TMDB_ENABLED" = yes ] || { echo "TMDB enrichment is disabled; confirm permitted use and attribution first."; exit 1; }
+            python sync/sync_v2.py --movies 0 --series 0 --enrich 250 --seed-dir .metadata-seeds
           else
             enrich=0; reconcile=0
             [ "$TMDB_ENABLED" != yes ] || enrich=100
             [ "$RECONCILE_ENABLED" != yes ] || reconcile=3
-            python sync/sync_v2.py --movies 2000 --series 800 --recent 20 --enrich "$enrich" --reconcile "$reconcile"
+            python sync/sync_v2.py --movies 4000 --series 1600 --recent 20 --first-sweep-only --enrich "$enrich" --seed-dir .metadata-seeds --reconcile "$reconcile"
           fi
