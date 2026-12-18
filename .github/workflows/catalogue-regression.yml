@@ -10,7 +10,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,3 +22,14 @@ jobs:
       - run: pip install -r sync/requirements.txt
       - run: node --test tests/*.test.mjs
       - run: python -m unittest discover -v -s tests
+      - name: Install browser for responsive smoke test
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Exercise homepage, watchlist, filters and mobile navigation
+        run: |
+          node tests/browser_fixture.mjs &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 2
+          python tests/browser_check.py

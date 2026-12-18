@@ -1,0 +1,5 @@
+const KEY='exivum.list.v1',ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
+const img=/^\/[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)$/i;
+export function listEntry(r){if(!r||!ID.test(r.id)||typeof r.title!=='string'||!r.title.trim())return null;return {id:r.id,kind:r.id.split(':')[0],title:r.title.slice(0,240),year:Number.isInteger(r.year)?r.year:null,anime:!!r.anime,meta:{poster:img.test(r.meta?.poster||'')?r.meta.poster:null,rating:typeof r.meta?.rating==='number'&&r.meta.rating>=0&&r.meta.rating<=10?r.meta.rating:null}}}
+export function readList(storage){try{const raw=JSON.parse((storage||globalThis.localStorage).getItem(KEY)||'[]');if(!Array.isArray(raw))return [];return [...new Map(raw.slice(0,200).map(listEntry).filter(Boolean).map(r=>[r.id,r])).values()]}catch{return []}}
+export function toggleList(r,storage){try{const store=storage||globalThis.localStorage,entry=listEntry(r);if(!entry)return false;let rows=readList(store);if(rows.some(x=>x.id===entry.id))rows=rows.filter(x=>x.id!==entry.id);else rows=[entry,...rows].slice(0,200);store.setItem(KEY,JSON.stringify(rows));return true}catch{return false}}

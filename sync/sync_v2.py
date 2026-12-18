@@ -171,7 +171,7 @@ def recent_pairs(parts,kind,n):
             for f in ('n','h','ts') if kind=='movie' else ('count','hits','added'):old[f]=max(base.integer(old.get(f)),base.integer(d.get(f)))
     return [(k,merged[k]) for k in ids if k in merged]
 
-def publish_pages(kind,limit,recent):
+def publish_pages(kind,limit,recent,first_sweep_only=False):
     parts=base.connect(kind)
     try:
         if recent:
@@ -179,7 +179,10 @@ def publish_pages(kind,limit,recent):
             for off in range(0,len(pairs),10):
                 send_batch(parts,kind,pairs[off:off+10],'',True)
                 yield
-        cursor=base.api('sync/checkpoint?source='+kind)['cursor'];done=0
+        checkpoint=base.api('sync/checkpoint?source='+kind)
+        if first_sweep_only and checkpoint.get('cycles',0)>0:
+            print(kind,'initial sweep complete; recent updates maintained');return
+        cursor=checkpoint['cursor'];done=0
         while done<limit:
             pairs=title_page(parts,kind,cursor,min(20,limit-done))
             if not pairs:push(kind,cursor,'',[],[]);print(kind,'completed sweep');break
@@ -192,11 +195,11 @@ def publish_pages(kind,limit,recent):
 def publish(kind,limit,recent):
     for _ in publish_pages(kind,limit,recent):pass
 
-def publish_balanced(movies,series,recent):
+def publish_balanced(movies,series,recent,first_sweep_only=False):
     # Alternate pages; alternate first source each UTC day to avoid persistent priority.
     specs=[('movie',movies),('series',series)]
     if int(time.time()//86400)%2:specs.reverse()
-    active=[publish_pages(kind,limit,recent) for kind,limit in specs if limit]
+    active=[publish_pages(kind,limit,recent,first_sweep_only) for kind,limit in specs if limit]
     generators=active[:]
     try:
         while active:
@@ -230,16 +233,22 @@ def reconcile(kind,batches):
         for db in parts:db.client.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');p.add_argument('--first-sweep-only',action='store_true');p.add_argument('--seed-dir');a=p.parse_args()
     if not base.env('EXIVUM_URL').startswith('https://'):p.error('HTTPS required')
-    if not (0<=a.movies<=2000 and 0<=a.series<=1000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
+    if not (0<=a.movies<=4000 and 0<=a.series<=2000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
     try:
         if a.match:
             i,m=a.match
             if not base.ID.fullmatch(i):p.error('Invalid ID')
             base.api('admin/metadata',dict(base.get_metadata(i.split(':')[0],int(m)),id=i),admin=True);return
-        publish_balanced(a.movies,a.series,a.recent)
-        if a.enrich:base.enrich(a.enrich)
+        if a.enrich:
+            from metadata_seed import enrich_priority
+            enrich_priority(a.enrich,a.seed_dir)
+        first_only=False
+        if a.first_sweep_only:
+            checkpoints=[base.api('sync/checkpoint?source='+kind) for kind in ('movie','series')]
+            first_only=not all(c.get('cycles',0)>0 for c in checkpoints)
+        publish_balanced(a.movies,a.series,a.recent,first_only)
         if a.reconcile:
             for kind in ('movie','series'):reconcile(kind,a.reconcile)
     except RuntimeError as e:
