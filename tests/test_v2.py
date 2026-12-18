@@ -14,10 +14,10 @@ class V2Tests(unittest.TestCase):
  def test_sweep_resume(self):
   fake=[('123456789a',{'_id':'123456789a','t':'Example','n':1})];db=type('DB',(),{'client':type('C',(),{'close':lambda s:None})()})();
   with patch.object(m.base,'connect',return_value=[db]),patch.object(m.base,'api',return_value={'cursor':'1234567890'}),patch.object(m,'title_page',side_effect=[fake,[]]) as page,patch.object(m,'send_batch') as send,patch.object(m,'push') as push:
-   m.publish('movie',2,0);self.assertEqual(page.call_args_list[0].args[2],'1234567890');self.assertEqual(page.call_args_list[1].args[2],'123456789a');self.assertEqual(push.call_args.args,('movie','123456789a','',[],[]))
+   m.publish('movie',2,0);self.assertEqual(page.call_args_list[0].args[2],'1234567890');self.assertEqual(page.call_args_list[1].args[2],'123456789a');self.assertEqual(push.call_args.args,('movie','123456789a','',[],[]));self.assertFalse(push.call_args.kwargs['title_only'])
  def test_balanced_pages(self):
   seen=[]
-  def pages(kind,limit,recent,first_sweep_only=False):
+  def pages(kind,limit,recent,first_sweep_only=False,title_only=False):
    for i in range(limit):seen.append((kind,i));yield
   with patch.object(m,'publish_pages',side_effect=pages),patch.object(m.time,'time',return_value=0):
    m.publish_balanced(3,2,0)
@@ -29,4 +29,14 @@ class V2Tests(unittest.TestCase):
   with patch.object(m.base,'connect',return_value=[db]),patch.object(m.base,'api',return_value={'cursor':'','cycles':1}),patch.object(m,'recent_pairs',return_value=[('123456789a',{})]),patch.object(m,'send_batch') as send,patch.object(m,'title_page') as page:
    list(m.publish_pages('movie',200,1,True))
    send.assert_called_once();page.assert_not_called()
+ def test_title_only_never_loads_file_details(self):
+  pairs=[('123456789a',{'_id':'123456789a','t':'Example','n':3,'y':2020})]
+  with patch.object(m,'load_details',side_effect=AssertionError('Unexpected file read')):
+   rows,movies=m.build([], 'movie',pairs,True)
+  self.assertEqual(movies,[]);self.assertEqual(rows[0]['count'],3);self.assertNotIn('details',rows[0]);self.assertEqual(len(rows[0]['digest']),64)
+ def test_title_only_resume_and_wider_batches(self):
+  db=type('DB',(),{'client':type('C',(),{'close':lambda s:None})()})();pairs=[('123456789a',{'_id':'123456789a','t':'Example','n':1})]
+  with patch.object(m.base,'connect',return_value=[db]),patch.object(m.base,'api',return_value={'cursor':'1234567890'}),patch.object(m,'title_page',side_effect=[pairs,[]]) as page,patch.object(m,'send_batch') as send,patch.object(m,'push') as push:
+   list(m.publish_pages('movie',100,0,True,True))
+   self.assertEqual(page.call_args_list[0].args[2:],('1234567890',40));self.assertTrue(send.call_args.kwargs['title_only']);self.assertTrue(push.call_args.kwargs['title_only'])
 if __name__=='__main__':unittest.main()
