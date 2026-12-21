@@ -1,0 +1,44 @@
+name: Exivum current-release enrichment (bounded)
+on:
+  workflow_dispatch:
+  push:
+    branches: [homepage-enrichment-run-20261221]
+permissions:
+  contents: read
+concurrency:
+  group: exivum-catalogue-sync
+  cancel-in-progress: false
+jobs:
+  enrich:
+    if: vars.TMDB_ENABLED != 'no'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Verify public TMDB attribution and credentials
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+        run: |
+          set -eu
+          test -n "$TMDB_READ_TOKEN"
+          logo=$(curl --fail --silent --max-time 20 "${EXIVUM_URL%/}/tmdb-logo.svg" | sha256sum | cut -d' ' -f1)
+          test "$logo" = d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b
+          curl --fail --silent --max-time 20 "${EXIVUM_URL%/}/" | grep -q 'src="/tmdb-logo.svg"'
+          curl --fail --silent --max-time 20 --output /dev/null --header "Authorization: Bearer $TMDB_READ_TOKEN" https://api.themoviedb.org/3/configuration
+      - name: Fetch pinned verified identity registries
+        run: |
+          mkdir -p .metadata-seeds
+          curl --fail --location --max-time 45 --max-filesize 8000000 https://raw.githubusercontent.com/ilyvesta/filmbot/c63bc77a358d82dac1db8f742119a03642973afd/movie-metadata.json -o .metadata-seeds/movie-metadata.json
+          curl --fail --location --max-time 45 --max-filesize 8000000 https://raw.githubusercontent.com/ilyvesta/seriesbot/af5eec2609dc299e1e97f6fa2ecbe69a0c4c02af/series-metadata.json -o .metadata-seeds/series-metadata.json
+      - name: Enrich current snapshot only, maximum 35 attempts
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+          TMDB_ENABLED: 'yes'
+        run: python sync/enrich_homepage_once.py --limit 35 --seed-dir .metadata-seeds
