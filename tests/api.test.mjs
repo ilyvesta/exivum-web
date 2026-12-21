@@ -102,3 +102,17 @@ test('quality guard also filters latest episodes and genres before pagination',a
   assert.equal((await call(e,'title/'+bad.id)).status,200);
   assert.equal((await(await call(e,'health')).json()).catalogueQualityGuard,true);
 });
+
+test('new live uploader prefixes and dangling bracket years are review candidates, not deleted rows',async()=>{
+  const e=v2env();
+  const flagged=['Hellboy (2004','mature mm LelleBelle','Kichcha Creations Kotigobba 3','Movie collectionx Deadly Dance Competition','Jesseverse Maya The Bee: T H G','GD CS Lotawana','Movie Matrix Malik','Cinema Villa Pokkiri','12 12 12 12 12 12'];
+  const valid=['Hellboy','12 Angry Men','2001 A Space Odyssey','12:12 The Day','Tamil'];
+  const entries=[...flagged,...valid].map((title,i)=>({...row,title,id:'movie:'+String(i+1).padStart(10,'0'),hits:100-i}));
+  assert.equal((await call(e,'sync/v2',{source:'movie',rows:entries,movies:[],before:'',after:entries.at(-1).id.split(':')[1],titleOnly:true},token)).status,200);
+  const listing=await(await call(e,'titles?kind=movie&sort=popular')).json();
+  assert.deepEqual(listing.items.map(x=>x.title),valid);
+  const audit=await(await call(e,'sync/quality-audit?source=movie',undefined,token)).json();
+  assert.deepEqual(audit.ids,entries.slice(0,flagged.length).map(x=>x.id));
+  assert.equal((await call(e,'title/'+entries[0].id)).status,200);
+  assert.equal((await(await call(e,'health')).json()).qualityGuardRevision,2);
+});

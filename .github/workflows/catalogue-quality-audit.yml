@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r sync/requirements.txt
-      - name: Cross-check flagged public titles against all source databases
+      - name: Cross-check flagged titles and archived replacement availability
         env:
           EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
