@@ -2,7 +2,8 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'sync'))
-from quality_audit import classify
+from quality_audit import classify, check_website_targets
+from unittest.mock import patch
 
 class Collection:
     def __init__(self, docs=()):
@@ -33,7 +34,9 @@ class QualityAuditTests(unittest.TestCase):
               files=Collection([{'f':keys[0]},{'f':keys[1]},{'f':target}]),
               settings=Collection([{'_id':'film-v6-retired:'+keys[3],'target':target},
                                    {'_id':'film-v6-retired:'+keys[4],'target':'0000000007'}]))
-        out=classify([db],'movie',keys)
+        redirects={}
+        out=classify([db],'movie',keys,redirects)
+        self.assertEqual(redirects,{keys[3]:target})
         self.assertEqual(out['source_present_with_files'],1)
         self.assertEqual(out['source_files_with_missing_or_empty_identity'],1)
         self.assertEqual(out['source_positive_count_without_files'],1)
@@ -46,3 +49,16 @@ class QualityAuditTests(unittest.TestCase):
         out=classify([a,b],'series',[key])
         self.assertEqual(out['source_present_with_files'],1)
         self.assertEqual(out['source_absent'],0)
+
+    def test_website_redirect_counts_require_positive_replacement(self):
+        redirects={'a':'0000000001','b':'0000000001','c':'0000000002','d':'0000000003'}
+        def read(path):
+            if path.endswith('2'):raise RuntimeError('HTTP 404 (website)')
+            return {'id':path.split('/')[-1], 'count': 5 if path.endswith('1') else 0}
+        with patch('quality_audit.base.api',side_effect=read) as api:
+            out=check_website_targets(redirects)
+            self.assertEqual(api.call_count,3)
+        self.assertEqual(out['archived_redirect_target_on_website'],2)
+        self.assertEqual(out['archived_redirect_target_not_ready'],2)
+        with patch('quality_audit.base.api',side_effect=RuntimeError('HTTP 503 (website)')):
+            with self.assertRaises(RuntimeError):check_website_targets(redirects)

@@ -7,7 +7,7 @@ import sync_catalogue as base
 
 MAX_PAGES = 50  # 5,000 candidates per source per run
 
-def classify(parts, kind, keys):
+def classify(parts, kind, keys, redirects=None):
     coll, files, field = ('films', 'files', 'f') if kind == 'movie' else ('series_shows', 'series_files', 'sid')
     count_field = 'n' if kind == 'movie' else 'count'
     populated, documents, file_ids = set(), set(), set()
@@ -33,7 +33,29 @@ def classify(parts, kind, keys):
                    and base.ID.fullmatch('movie:' + r['target']) and r['target'] not in absent}
         live = {r['_id'] for r in db.films.find({'_id': {'$in': list(targets)}, 'n': {'$gt': 0}}, {'_id':1}, max_time_ms=30000)}
         with_files = set(db.files.distinct('f', {'f': {'$in': list(live)}}, maxTimeMS=30000)) if live else set()
-        result['archived_redirect_to_populated_target'] = sum(isinstance(r.get('target'), str) and r['target'] in with_files for r in archives)
+        verified = {r['_id'][len(archive_prefix):]: r['target'] for r in archives if isinstance(r.get('target'), str) and r['target'] in with_files}
+        result['archived_redirect_to_populated_target'] = len(verified)
+        if redirects is not None:
+            redirects.update(verified)
+    return result
+
+def check_website_targets(redirects):
+    # Count old identities, not distinct replacement IDs. Missing targets must
+    # be held until the existing publisher catches up; never delete old rows.
+    result = Counter()
+    states = {}
+    for target in set(redirects.values()):
+        try:
+            item = base.api('title/movie:' + target)
+        except RuntimeError as exc:
+            if not str(exc).startswith('HTTP 404 ('):
+                raise
+            states[target] = False
+        else:
+            states[target] = item.get('id') == 'movie:' + target and base.integer(item.get('count')) > 0
+    if redirects:
+        result['archived_redirect_target_on_website'] = sum(states[target] for target in redirects.values())
+        result['archived_redirect_target_not_ready'] = len(redirects) - result['archived_redirect_target_on_website']
     return result
 
 def audit(kind):
@@ -44,7 +66,7 @@ def audit(kind):
             expected = {'films', 'files'} if kind == 'movie' else {'series_shows', 'series_files'}
             if not expected.issubset(db.list_collection_names()):
                 raise RuntimeError('Source collections missing; no absence inference')
-        totals, after = Counter(), ''
+        totals, after, redirects = Counter(), '', {}
         for _ in range(MAX_PAGES):
             page = base.api('sync/quality-audit?source=' + kind + '&after=' + after)
             ids = page['ids']
@@ -55,13 +77,15 @@ def audit(kind):
                 raise RuntimeError('Invalid audit order')
             totals['examined'] += len(keys)
             if keys:
-                totals.update(classify(parts, kind, keys))
+                totals.update(classify(parts, kind, keys, redirects))
             nxt = page['after']
             if nxt is None:
+                totals.update(check_website_targets(redirects))
                 return dict(totals), True
             if not keys or nxt != keys[-1]:
                 raise RuntimeError('Audit cursor mismatch')
             after = nxt
+        totals.update(check_website_targets(redirects))
         return dict(totals), False
     finally:
         for db in parts:
@@ -70,7 +94,7 @@ def audit(kind):
 def main():
     # The Cloudflare Git deployment can start just after the workflow.
     for attempt in range(24):
-        if base.api('health').get('catalogueQualityGuard'):
+        if base.api('health').get('qualityGuardRevision', 0) >= 2:
             break
         time.sleep(15)
     else:

@@ -6,7 +6,8 @@ const prefixes=[
  'fbm new ','fbm x265 ','cc links ','cc new ','ck moviez ','tamilrockers ',
  'team hdt ','movie bazar ','gx movies ','omkv movies ','hezz movies ',
  'ott tamil ','cin beacon ','cinema beacon ','cb links ','cb ','moviezmedia ',
- 'mw linkz ','movies2 ','new new ','channel @','tg @','telegram @','@'
+ 'mw linkz ','movies2 ','new new ','mature mm ','kichcha creations ',
+ 'movie collectionx ','jesseverse ','gd cs ','movie matrix ','cinema villa ','channel @','tg @','telegram @','@'
 ];
 export function suspiciousTitleSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
@@ -17,6 +18,8 @@ export function suspiciousTitleSQL(alias=''){
    ...['1080p','720p','2160p','480p',' x264',' x265'].map(s=>`${title} LIKE '%${s}%'`),
    `${title} GLOB '*s[0-9][0-9]e[0-9][0-9]*'`,
    `${title} GLOB '* season [0-9]* episode [0-9]*'`,
+   `${title} GLOB '* ([12][0-9][0-9][0-9]'`,
+   `${title}='12 12 12 12 12 12'`,
    `(length(${title})>=24 AND ${title} NOT GLOB '*[^0-9a-f]*')`,
    `(length(${title})>=9 AND ${title} NOT GLOB '*[^0-9]*')`,
    `(${year} IS NOT NULL AND (${year}<1870 OR ${year}>CAST(strftime('%Y','now') AS INTEGER)+8))`
