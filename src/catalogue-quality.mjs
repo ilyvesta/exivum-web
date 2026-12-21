@@ -5,7 +5,7 @@ const prefixes=[
  'i m d b ','r a r b g ','rarbg ','mj linkz ','mc 4u ','mallu movies ',
  'fbm new ','fbm x265 ','cc links ','cc new ','ck moviez ','tamilrockers ',
  'team hdt ','movie bazar ','gx movies ','omkv movies ','hezz movies ',
- 'ott tamil ','cin beacon ','cinema beacon ','cb links ','cb ','moviezmedia ',
+ 'ott tamil ','cin beacon ','cine beacon ','film corner tg ','mohlk mg | ','cinema beacon ','cb links ','cb ','moviezmedia ',
  'mw linkz ','movies2 ','new new ','mature mm ','kichcha creations ',
  'movie collectionx ','jesseverse ','gd cs ','movie matrix ','cinema villa ','channel @','tg @','telegram @','@'
 ];

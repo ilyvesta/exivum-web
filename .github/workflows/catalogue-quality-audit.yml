@@ -2,7 +2,7 @@ name: Exivum quality and stale-identity audit
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/catalogue-quality-audit.yml']
+    paths: ['.github/workflows/catalogue-quality-audit.yml','src/catalogue-quality.mjs']
   workflow_dispatch:
 permissions:
   contents: read
