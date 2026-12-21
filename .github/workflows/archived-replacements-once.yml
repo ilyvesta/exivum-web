@@ -1,0 +1,28 @@
+name: Exivum verified archived replacement title priority
+on:
+  workflow_dispatch:
+  push:
+    branches: [archived-replacement-priority-20261221]
+permissions:
+  contents: read
+concurrency:
+  group: exivum-catalogue-sync
+  cancel-in-progress: false
+jobs:
+  priority:
+    if: vars.EXIVUM_SYNC_ENABLED == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Verify archive and source state then publish missing canonical title only
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
+          FILM_DB: ${{ secrets.FILM_DB }}
+        run: python sync/publish_archived_replacements_once.py
