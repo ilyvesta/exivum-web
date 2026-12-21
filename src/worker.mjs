@@ -1,4 +1,4 @@
-import {validateFeed,writeFeed,readFeed} from './release-feed.mjs';
+import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
@@ -29,7 +29,7 @@ const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.3.0',releaseFeed:true,catalogueQualityGuard:true,qualityGuardRevision:2,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.3.1',releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:2,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p==='/api/releases'&&req.method==='GET'){return json(await readFeed(db,now,fields,listRow),200,true);}
  if(p==='/api/titles'&&req.method==='GET'){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
@@ -135,18 +135,26 @@ export async function route(req,env){
      const columns='id,kind,title,year,digest,checked';
      // Only bounded, authenticated pending reads; verified IDs never override review or manual matches.
      if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
+     if(!admin&&order==='release')return json(await releasePending(db,now,columns));
      if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
      return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ${admin?'':'AND '+discoverableSQL()} ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
    }
    if((p==='/api/sync/metadata'||p==='/api/admin/metadata')&&req.method==='POST'){
      const b=await body(req);if(!ID.test(b.id)||!['matched','review','pending'].includes(b.status)||(!admin&&!/^[a-f0-9]{64}$/.test(b.digest||'')))return json({error:'Invalid metadata'},400);
      const mid=number(b.tmdb_id);if(b.status==='matched'&&!mid)return json({error:'TMDB ID required'},400);
-     const statement=db.prepare(`UPDATE titles SET tmdb_id=?,meta=?,status=?,anime=?,override=?,checked=? WHERE id=? ${admin?'':'AND override=0 AND digest=?'}`);
+     const release=!admin&&b.releasePriority===true;
+     if(release){
+       if(b.status!=='matched')return json({error:'Release enrichment requires a verified match'},400);
+       const queue=await releasePending(db,now,'id,kind,title,year,digest,checked');
+       if(!queue.items.some(r=>r.id===b.id&&r.digest===b.digest&&r.releaseTmdb===mid))return json({ok:true,changed:0});
+     }
+     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(release?" AND status='pending'":'');
+     const statement=db.prepare(`UPDATE titles SET tmdb_id=?,meta=?,status=?,anime=?,override=?,checked=? WHERE ${guard}`);
      const full=b.status==='matched'?metadata(b.meta):{};const args=[mid||null,JSON.stringify(full),b.status,b.id.startsWith('series:')&&b.status==='matched'&&b.anime?1:0,admin&&b.status==='matched'?1:0,now,b.id];if(!admin)args.push(b.digest);
      if(!env.MOVIES){const result=await statement.bind(...args).run();return json({ok:true,changed:result.meta.changes});}
      if(await storageFull(db)||(b.status==='matched'&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
      const reservation=await reserve(db,120);if(!reservation)return json({error:'Daily sync budget reserved'},423);
-     const guard=admin?'id=?':'id=? AND override=0 AND digest=?';const ga=admin?[b.id]:[b.id,b.digest];
+     const ga=admin?[b.id]:[b.id,b.digest];
      const current=await db.prepare(`SELECT id FROM titles WHERE ${guard}`).bind(...ga).first();if(!current){return json({ok:true,changed:0});}
      const extraResults=[];
      if(b.status==='matched'){
@@ -154,7 +162,7 @@ export async function route(req,env){
        extraResults.push(await env.MOVIES.prepare('INSERT INTO title_extra(id,version,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload WHERE version<>excluded.version').bind(b.id,packed.version,packed.payload).run());
      }else{extraResults.push(await env.MOVIES.prepare('DELETE FROM title_extra WHERE id=?').bind(b.id).run());}
      const statements=[db.prepare(`DELETE FROM title_genres WHERE id IN (SELECT id FROM titles WHERE ${guard})`).bind(...ga),statement.bind(...args)];
-     if(b.status==='matched')for(const genre of new Set(metadata(b.meta).genres))statements.push(db.prepare(`INSERT OR IGNORE INTO title_genres(genre,id,added,hits) SELECT ?,id,added,hits FROM titles WHERE ${admin?'id=?':'id=? AND override=0 AND digest=?'} AND status='matched'`).bind(genre,...ga));
+     if(b.status==='matched')for(const genre of new Set(metadata(b.meta).genres))statements.push(db.prepare(`INSERT OR IGNORE INTO title_genres(genre,id,added,hits) SELECT ?,id,added,hits FROM titles WHERE ${admin?'id=?':'id=? AND override=0 AND digest=?'} AND status='matched'${release?' AND tmdb_id=? AND checked=?':''}`).bind(genre,...ga,...(release?[mid,now]:[])));
      const result=await db.batch(statements);await settle(db,reservation,[...extraResults,...result]);return json({ok:true,changed:result[1].meta.changes});
    }
  }

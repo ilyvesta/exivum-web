@@ -42,15 +42,15 @@ def verified_id(row,seeds):
         return r["tmdb"]
     return None
 
-def enrich_one(row,seeds):
-    mid=verified_id(row,seeds)
+def enrich_one(row,seeds,release_id=None):
+    mid=release_id if release_id is not None else verified_id(row,seeds)
     if mid is None:
         params={"query":row["title"],"include_adult":"false","language":"en-US"}
         if row["year"]:params["year" if row["kind"]=="movie" else "first_air_date_year"]=row["year"]
         result=base.tmdb("search/"+("movie" if row["kind"]=="movie" else "tv"),**params)
         mid=base.exact_match(row,result.get("results",[])) if result.get("total_pages",1)<=1 else None
     meta=base.get_metadata(row["kind"],mid) if mid else {"status":"review"}
-    result=base.api("sync/metadata",dict(meta,id=row["id"],digest=row["digest"]))
+    result=base.api("sync/metadata",dict(meta,id=row["id"],digest=row["digest"],**({"releasePriority":True} if release_id is not None else {})))
     time.sleep(.25)
     return bool(result.get("changed")),bool(mid)
 
@@ -66,6 +66,25 @@ def enrich_priority(limit,directory=None):
             seen.add(row["id"]);cap-=1
             changed,matched=enrich_one(row,seeds);counts["attempted"]+=1
             counts["written"]+=changed;counts["matched"]+=matched and changed
+    # First reserve up to a quarter of the existing budget for currently
+    # airing/available releases. Never increase the configured TMDB workload.
+    # A stale worker may ignore order=release: require its explicit marker.
+    feed=base.api("sync/pending?order=release")
+    if feed.get("priority")=="release":
+        release_cap=max(1,limit//4)
+        known_mids={(i.split(":")[0],r["tmdb"]):i for i,r in seeds.items()}
+        for row in feed.get("items",[]):
+            mid=row.get("releaseTmdb");ident=row["id"]
+            if type(mid) is not int or mid<=0 or ident in seen:continue
+            seen.add(ident)
+            seed=seeds.get(ident)
+            if (seed and verified_id(row,seeds)!=mid) or known_mids.get((row["kind"],mid),ident)!=ident:
+                counts["release_conflicts"]+=1;continue
+            if counts["attempted"]>=release_cap:
+                seen.discard(ident);break
+            changed,matched=enrich_one(row,seeds,release_id=mid)
+            counts["attempted"]+=1;counts["written"]+=changed;counts["matched"]+=matched and changed
+            counts["release_attempted"]+=1;counts["release_written"]+=changed
     # Seed pass bounded to 100 source queries per run; matched/review rows are excluded server-side.
     seed_cap=max(1,limit//2)
     for start in range(0,min(len(ordered),6000),60):
