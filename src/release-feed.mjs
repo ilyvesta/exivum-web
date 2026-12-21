@@ -57,7 +57,12 @@ export async function releasePending(db,now,columns){
  const snapshots=(await db.prepare('SELECT source,fetched,payload FROM release_snapshots WHERE fetched>=? AND fetched<=?').bind(now-MAX_AGE,now).all()).results;
  const queues=[];
  for(const s of snapshots){
-  const feed=validateFeed({source:s.source,fetched:s.fetched,entries:JSON.parse(s.payload)},s.fetched);
+  // The stored compact snapshot omits released on popularity-only entries.
+  // As the local date rolls forward, an expired release remains a popularity
+  // candidate; it must not invalidate the whole otherwise-fresh snapshot.
+  const cutoff=day(now-(s.source==='movie'?14:7)*86400);
+  const entriesWithDates=JSON.parse(s.payload).map(e=>({...e,released:e.released==null||validDay(e.released)&&e.released<cutoff?null:e.released}));
+  const feed=validateFeed({source:s.source,fetched:s.fetched,entries:entriesWithDates},now);
   if(!feed?.entries.length)continue;
   const entries=feed.entries, mids=new Map();
   for(const e of entries)mids.set(e.tmdb,(mids.get(e.tmdb)||0)+1);

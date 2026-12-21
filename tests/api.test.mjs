@@ -105,8 +105,8 @@ test('quality guard also filters latest episodes and genres before pagination',a
 
 test('new live uploader prefixes and dangling bracket years are review candidates, not deleted rows',async()=>{
   const e=v2env();
-  const flagged=['Hellboy (2004','mature mm LelleBelle','Kichcha Creations Kotigobba 3','Movie collectionx Deadly Dance Competition','Jesseverse Maya The Bee: T H G','GD CS Lotawana','Movie Matrix Malik','Cinema Villa Pokkiri','12 12 12 12 12 12'];
-  const valid=['Hellboy','12 Angry Men','2001 A Space Odyssey','12:12 The Day','Tamil'];
+  const flagged=['Hellboy (2004','mature mm LelleBelle','Kichcha Creations Kotigobba 3','Movie collectionx Deadly Dance Competition','Jesseverse Maya The Bee: T H G','GD CS Lotawana','Movie Matrix Malik','Cinema Villa Pokkiri','Cine Beacon Joseph','Film Corner Tg Sura','MOHLK MG | Coma','12 12 12 12 12 12'];
+  const valid=['Hellboy','12 Angry Men','2001 A Space Odyssey','12:12 The Day','Tamil','Film Corner','Movie Theater Massacre','Radhe Shyam Telugu'];
   const entries=[...flagged,...valid].map((title,i)=>({...row,title,id:'movie:'+String(i+1).padStart(10,'0'),hits:100-i}));
   assert.equal((await call(e,'sync/v2',{source:'movie',rows:entries,movies:[],before:'',after:entries.at(-1).id.split(':')[1],titleOnly:true},token)).status,200);
   const listing=await(await call(e,'titles?kind=movie&sort=popular')).json();
@@ -114,7 +114,7 @@ test('new live uploader prefixes and dangling bracket years are review candidate
   const audit=await(await call(e,'sync/quality-audit?source=movie',undefined,token)).json();
   assert.deepEqual(audit.ids,entries.slice(0,flagged.length).map(x=>x.id));
   assert.equal((await call(e,'title/'+entries[0].id)).status,200);
-  assert.equal((await(await call(e,'health')).json()).qualityGuardRevision,2);
+  assert.equal((await(await call(e,'health')).json()).qualityGuardRevision,3);
 });
 test('briefing feed accepts only fresh verified local titles and date-confirmed episode slots',async()=>{
  const e=v2env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
@@ -145,21 +145,22 @@ test('briefing feed accepts only fresh verified local titles and date-confirmed 
 test('release enrichment queue is private, current, unique and pending only',async()=>{
  const e=env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
  const m={...row,title:'Fresh Film',year:2026},s={...series,title:'Fresh Show',year:2026};
+ const popular={...row,id:'movie:123456789e',title:'Popular Film',year:2026};
  const wrong={...row,id:'movie:123456789b',title:'Changed Film',year:2026},dup={...row,id:'movie:123456789c',title:'Duplicate Film',year:2026};
  const duptwo={...row,id:'movie:123456789d',title:'Second Film',year:2026};
- await add(e,[m,s,wrong,dup,duptwo]);
+ await add(e,[m,s,wrong,dup,duptwo,popular]);
  const entry=(r,tmdb)=>({id:r.id,title:r.title,year:r.year,tmdb,popularity:9,trending:true,released:today});
- await call(e,'sync/releases',{source:'movie',fetched:now,entries:[entry(m,11),{...entry(wrong,12),title:'Old Film'},entry(dup,13),entry(duptwo,13)]},token);
+ await call(e,'sync/releases',{source:'movie',fetched:now,entries:[entry(m,11),{...entry(wrong,12),title:'Old Film'},entry(dup,13),entry(duptwo,13),{...entry(popular,14),released:null}]},token);
  await call(e,'sync/releases',{source:'series',fetched:now,entries:[{...entry(s,11),season:1,episode:2}]},token);
  const pending=async()=>await(await call(e,'sync/pending?order=release',undefined,token)).json();
  assert.equal((await call(e,'sync/pending?order=release')).status,401);
- let q=await pending();assert.equal(q.priority,'release');assert.deepEqual(q.items.map(x=>[x.id,x.releaseTmdb]),[[m.id,11],[s.id,11]]);
+ let q=await pending();assert.equal(q.priority,'release');assert.deepEqual(q.items.map(x=>[x.id,x.releaseTmdb]),[[m.id,11],[s.id,11],[popular.id,14]]);
  const match={id:m.id,digest:m.digest,status:'matched',tmdb_id:11,releasePriority:true};
  assert.equal((await(await call(e,'sync/metadata',{...match,tmdb_id:99},token)).json()).changed,0);
  assert.equal((await(await call(e,'sync/metadata',match,token)).json()).changed,1);
  assert.equal((await(await call(e,'sync/metadata',match,token)).json()).changed,0);
  e.DB.sql.prepare('UPDATE titles SET override=1 WHERE id=?').run(s.id);
- assert.deepEqual((await pending()).items,[]);
+ assert.deepEqual((await pending()).items.map(x=>x.id),[popular.id]);
  e.DB.sql.prepare('UPDATE titles SET override=0 WHERE id=?').run(s.id);
  e.DB.sql.prepare('UPDATE release_snapshots SET fetched=?').run(now-90000);
  assert.deepEqual((await pending()).items,[]);
