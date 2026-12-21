@@ -165,3 +165,14 @@ test('release enrichment queue is private, current, unique and pending only',asy
  e.DB.sql.prepare('UPDATE release_snapshots SET fetched=?').run(now-90000);
  assert.deepEqual((await pending()).items,[]);
 });
+
+test('verified catalogue discovery excludes pending and posterless rows but normal search remains intact',async()=>{
+ const e=v2env(),pending={...row,id:'movie:123456789b',title:'Raw Recovery Title',added:1800000000},posterless={...row,id:'movie:123456789c',title:'Posterless Film'};
+ assert.equal((await call(e,'sync/v2',{source:'movie',before:'',after:posterless.id.split(':')[1],titleOnly:true,rows:[row,pending,posterless],movies:[]},token)).status,200);
+ await call(e,'sync/metadata',{id:row.id,digest:row.digest,tmdb_id:100,status:'matched',meta:{poster:'/poster.jpg',genres:['Drama']}},token);
+ await call(e,'sync/metadata',{id:posterless.id,digest:posterless.digest,tmdb_id:101,status:'matched'},token);
+ const verified=await(await call(e,'titles?verified=1')).json();
+ assert.deepEqual(verified.items.map(x=>x.id),[row.id]);
+ assert.deepEqual((await(await call(e,'titles?verified=1&genre=Drama')).json()).items.map(x=>x.id),[row.id]);
+ assert.deepEqual((await(await call(e,'titles?q=Raw+Recovery')).json()).items.map(x=>x.id),[pending.id]);
+});

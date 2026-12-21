@@ -10,6 +10,9 @@ with sync_playwright() as p:
         headings=page.locator('#app section > .section-head h2').all_text_contents()
         assert headings[:4]==['Latest episodes','New film releases','Popular movies','Popular series'],headings
         assert 'New to Exivum Catalogue' in headings[4:]
+        recent=page.locator('[aria-label="New to Exivum Catalogue"]')
+        expect(recent.locator('.card')).to_have_count(2)
+        expect(recent.get_by_text('Synthetic Title Only')).to_have_count(0)
         hero=page.locator('.feature-frame');first=hero.locator('h1').inner_text()
         hero.dispatch_event('pointerdown',{'pointerType':'touch','pointerId':1,'clientX':300,'clientY':150})
         hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':1,'clientX':90,'clientY':155})
