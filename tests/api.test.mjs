@@ -176,3 +176,17 @@ test('verified catalogue discovery excludes pending and posterless rows but norm
  assert.deepEqual((await(await call(e,'titles?verified=1&genre=Drama')).json()).items.map(x=>x.id),[row.id]);
  assert.deepEqual((await(await call(e,'titles?q=Raw+Recovery')).json()).items.map(x=>x.id),[pending.id]);
 });
+
+import {reserve,BULK_SYNC_DAILY_CAP,RELEASE_SYNC_DAILY_CAP} from '../src/v2.mjs';
+test('bulk write guard stops at 45k; only release publisher can use the 5k reserve',async()=>{
+ const e=v2env(),day=new Date().toISOString().slice(0,10),db=e.DB;
+ assert.equal(BULK_SYNC_DAILY_CAP,45000);assert.equal(RELEASE_SYNC_DAILY_CAP,50000);
+ db.sql.prepare('INSERT INTO sync_budget VALUES(?,?)').run(day,44999);
+ assert.ok(await reserve(db,1));assert.equal(await reserve(db,1),null);
+ assert.equal((await publish(e,'movie',[row],[movie])).status,423);
+ assert.equal(db.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,0);
+ assert.equal(e.MOVIES.sql.prepare('SELECT COUNT(*) n FROM movie_files').get().n,0);
+ assert.ok(await reserve(db,5000,'release'));assert.equal(await reserve(db,1,'release'),null);
+ assert.equal(await reserve(db,1,'unexpected'),null);
+ assert.equal(db.sql.prepare('SELECT units FROM sync_budget WHERE day=?').get(day).units,50000);
+});

@@ -20,11 +20,17 @@ export function movieList(r){
  return {id:r.id,digest:r.digest,files:JSON.stringify(files),truncated:r.truncated?1:0};
 }
 export function cursorOK(source,cursor){return ['movie','series'].includes(source)&&typeof cursor==='string'&&(cursor===''||new RegExp(source==='movie'?'^[a-f0-9]{10}$':'^[a-f0-9]{12}$').test(cursor));}
-// Persistent conservative account-side reservation. Manual runs share the cap.
-export async function reserve(db,units){
- if(!Number.isSafeInteger(units)||units<=0||units>75000)return null;
+// Persistent shared reservation in estimated write units, not Cloudflare's account-wide meter.
+// Keep headroom for other sites and routine current-release refreshes. Manual and scheduled
+// imports share the same UTC day and cannot borrow the protected release allowance.
+export const BULK_SYNC_DAILY_CAP=45000;
+export const RELEASE_SYNC_DAILY_CAP=50000;
+export async function reserve(db,units,purpose='bulk'){
+ if(purpose!=='bulk'&&purpose!=='release')return null;
+ const cap=purpose==='release'?RELEASE_SYNC_DAILY_CAP:BULK_SYNC_DAILY_CAP;
+ if(!Number.isSafeInteger(units)||units<=0||units>cap)return null;
  const day=new Date().toISOString().slice(0,10);
- const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=75000 RETURNING units').bind(day,units).first();
+ const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=? RETURNING units').bind(day,units,cap).first();
  return result?{day,units}:null;
 }
 export function latestStatement(db,row){const d=JSON.parse(row.details);const l=d.latest;if(row.kind!=='series'||d.v!==2)return null;
