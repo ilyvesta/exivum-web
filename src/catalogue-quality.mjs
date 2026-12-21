@@ -1,0 +1,25 @@
+// Read-only discovery guard. These are review indicators, never proof of a
+// duplicate or authority to edit/delete a catalogue record. Search and direct
+// links remain intact. Explicit administrator overrides may bypass the guard.
+const prefixes=[
+ 'i m d b ','r a r b g ','rarbg ','mj linkz ','mc 4u ','mallu movies ',
+ 'fbm new ','fbm x265 ','cc links ','cc new ','ck moviez ','tamilrockers ',
+ 'team hdt ','movie bazar ','gx movies ','omkv movies ','hezz movies ',
+ 'ott tamil ','cin beacon ','cinema beacon ','cb links ','cb ','moviezmedia ',
+ 'mw linkz ','movies2 ','new new ','channel @','tg @','telegram @','@'
+];
+export function suspiciousTitleSQL(alias=''){
+ if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
+ const title=`lower(trim(${alias}title))`,year=`${alias}year`;
+ const like=s=>`${title} LIKE '${s}%'`;
+ return `(${alias}override=0 AND (${[
+   ...prefixes.map(like),
+   ...['1080p','720p','2160p','480p',' x264',' x265'].map(s=>`${title} LIKE '%${s}%'`),
+   `${title} GLOB '*s[0-9][0-9]e[0-9][0-9]*'`,
+   `${title} GLOB '* season [0-9]* episode [0-9]*'`,
+   `(length(${title})>=24 AND ${title} NOT GLOB '*[^0-9a-f]*')`,
+   `(length(${title})>=9 AND ${title} NOT GLOB '*[^0-9]*')`,
+   `(${year} IS NOT NULL AND (${year}<1870 OR ${year}>CAST(strftime('%Y','now') AS INTEGER)+8))`
+ ].join(' OR ')}))`;
+}
+export const discoverableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)}`;

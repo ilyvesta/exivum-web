@@ -58,3 +58,47 @@ test('title-only bounded pages of 40 can move the existing movie checkpoint',asy
  assert.equal((await call(e,'sync/v2',{...batch,rows:[...rows,{...row,id:'movie:9999999999'}]},token)).status,400);
  assert.equal((await call(e,'sync/v2',batch,token)).status,200);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,40);assert.equal(e.MOVIES.sql.prepare('SELECT COUNT(*) n FROM movie_files').get().n,0);
 });
+
+
+test('quality guard hides suspicious discovery rows without removing explicit search, direct links or manual overrides',async()=>{
+  const e=v2env(), entries=[
+    {...row,id:'movie:0000000001',title:'Hezz Movies Kate',hits:999,added:1900000000},
+    {...row,id:'movie:0000000002',title:'Loki #S01E03',hits:998},
+    {...row,id:'movie:0000000003',title:'Avengers Endgame 2019720p',hits:997},
+    {...row,id:'movie:0000000004',title:'720p',hits:996},
+    {...row,id:'movie:0000000005',title:'R A R B G The Fire Within',hits:995},
+    {...row,id:'movie:0000000006',title:'2001 A Space Odyssey',year:1968,hits:5},
+    {...row,id:'movie:0000000007',title:'Tamil',hits:4},
+    {...row,id:'movie:0000000008',title:'12 Angry Men',year:1957,hits:3},
+  ];
+  assert.equal((await call(e,'sync/v2',{source:'movie',rows:entries,movies:[],before:'',after:'0000000008',titleOnly:true},token)).status,200);
+  const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+  assert.deepEqual(await ids('titles?kind=movie&sort=popular'),entries.slice(5).map(r=>r.id));
+  assert.equal((await ids('titles?q=Hezz%20Movies%20Kate'))[0],entries[0].id);
+  assert.equal((await call(e,'title/'+entries[0].id)).status,200);
+  assert.equal((await call(e,'sync/quality-audit?source=movie')).status,401);
+  assert.equal((await call(e,'sync/quality-audit?source=movie&after=bad',undefined,token)).status,400);
+  const audit=await(await call(e,'sync/quality-audit?source=movie',undefined,token)).json();
+  assert.deepEqual(audit.ids,entries.slice(0,5).map(r=>r.id));assert.equal(audit.after,null);
+  const pending=await(await call(e,'sync/pending',undefined,token)).json();
+  assert.ok(pending.items.every(r=>entries.slice(5).some(x=>x.id===r.id)));
+  // A manually approved exception is not hidden, nor does the guard destroy metadata.
+  await call(e,'admin/metadata',{id:entries[0].id,status:'matched',tmdb_id:123,meta:{genres:['Drama']}},admin);
+  assert.equal((await ids('titles?genre=Drama'))[0],entries[0].id);
+  assert.equal((await ids('titles?sort=popular'))[0],entries[0].id);
+  assert.equal(e.DB.sql.prepare('SELECT count(*) AS n FROM titles').get().n,8);
+});
+test('quality guard also filters latest episodes and genres before pagination',async()=>{
+  const e=v2env(), now=Math.floor(Date.now()/1000);
+  const bad={...v2series,id:'series:000000000001',title:'Bubblegum Crisis Tokyo',year:2040,digest:'a'.repeat(64),details:{...v2series.details,latest:{season:1,episode:26,stamp:now}}};
+  const clean={...v2series,id:'series:000000000002',title:'Normal Show',year:2025,digest:'b'.repeat(64),details:{...v2series.details,latest:{season:1,episode:2,stamp:now-1}}};
+  assert.equal((await publish(e,'series',[bad,clean],[])).status,200);
+  await call(e,'sync/metadata',{id:bad.id,digest:bad.digest,status:'matched',tmdb_id:11,meta:{genres:['Drama']}},token);
+  await call(e,'sync/metadata',{id:clean.id,digest:clean.digest,status:'matched',tmdb_id:12,meta:{genres:['Drama']}},token);
+  const rows=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+  assert.deepEqual(await rows('latest'),[clean.id]);
+  assert.deepEqual(await rows('titles?kind=series&genre=Drama'),[clean.id]);
+  assert.deepEqual(await rows('titles?q=Bubblegum&kind=series&genre=Drama'),[bad.id]);
+  assert.equal((await call(e,'title/'+bad.id)).status,200);
+  assert.equal((await(await call(e,'health')).json()).catalogueQualityGuard,true);
+});
