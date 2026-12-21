@@ -141,3 +141,26 @@ test('briefing feed accepts only fresh verified local titles and date-confirmed 
  assert.equal((await items()).episodes.length,0);
  assert.equal((await(await call(e,'health')).json()).releaseFeed,true);
 });
+
+test('release enrichment queue is private, current, unique and pending only',async()=>{
+ const e=env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
+ const m={...row,title:'Fresh Film',year:2026},s={...series,title:'Fresh Show',year:2026};
+ const wrong={...row,id:'movie:123456789b',title:'Changed Film',year:2026},dup={...row,id:'movie:123456789c',title:'Duplicate Film',year:2026};
+ const duptwo={...row,id:'movie:123456789d',title:'Second Film',year:2026};
+ await add(e,[m,s,wrong,dup,duptwo]);
+ const entry=(r,tmdb)=>({id:r.id,title:r.title,year:r.year,tmdb,popularity:9,trending:true,released:today});
+ await call(e,'sync/releases',{source:'movie',fetched:now,entries:[entry(m,11),{...entry(wrong,12),title:'Old Film'},entry(dup,13),entry(duptwo,13)]},token);
+ await call(e,'sync/releases',{source:'series',fetched:now,entries:[{...entry(s,11),season:1,episode:2}]},token);
+ const pending=async()=>await(await call(e,'sync/pending?order=release',undefined,token)).json();
+ assert.equal((await call(e,'sync/pending?order=release')).status,401);
+ let q=await pending();assert.equal(q.priority,'release');assert.deepEqual(q.items.map(x=>[x.id,x.releaseTmdb]),[[m.id,11],[s.id,11]]);
+ const match={id:m.id,digest:m.digest,status:'matched',tmdb_id:11,releasePriority:true};
+ assert.equal((await(await call(e,'sync/metadata',{...match,tmdb_id:99},token)).json()).changed,0);
+ assert.equal((await(await call(e,'sync/metadata',match,token)).json()).changed,1);
+ assert.equal((await(await call(e,'sync/metadata',match,token)).json()).changed,0);
+ e.DB.sql.prepare('UPDATE titles SET override=1 WHERE id=?').run(s.id);
+ assert.deepEqual((await pending()).items,[]);
+ e.DB.sql.prepare('UPDATE titles SET override=0 WHERE id=?').run(s.id);
+ e.DB.sql.prepare('UPDATE release_snapshots SET fetched=?').run(now-90000);
+ assert.deepEqual((await pending()).items,[]);
+});

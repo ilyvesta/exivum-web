@@ -22,3 +22,17 @@ class MetadataSeedTests(unittest.TestCase):
    self.assertEqual(api.call_args.args[1]["digest"],"x")
  def test_missing_seed_dir_is_safe(self):
   self.assertEqual(m.read_seeds(None),{})
+
+ def test_release_priority_budget_and_conflicting_seed(self):
+  good={"id":"movie:123456789a","kind":"movie","year":2026,"title":"Current","digest":"x","releaseTmdb":4}
+  bad={"id":"movie:123456789b","kind":"movie","year":2026,"title":"Conflicted","digest":"y","releaseTmdb":5}
+  seeds={bad["id"]:{"title":"Conflicted","year":2026,"tmdb":6}}
+  def api(path,*args):
+   if path=="sync/pending?order=release":return {"priority":"release","items":[bad,good]}
+   return {"items":[good,bad]}
+  with patch.object(m,"read_seeds",return_value=seeds),patch.object(m.base,"api",side_effect=api),patch.object(m,"enrich_one",return_value=(True,True)) as enrich:
+   result=m.enrich_priority(4)
+   self.assertEqual(result["attempted"],1)
+   self.assertEqual(result["release_conflicts"],1)
+   self.assertEqual(result["release_written"],1)
+   enrich.assert_called_once_with(good,seeds,release_id=4)

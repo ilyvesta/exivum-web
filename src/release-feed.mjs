@@ -50,3 +50,33 @@ export async function readFeed(db,now,fields,listRow){
  }
  return result;
 }
+
+// Only fresh, unique briefing bindings for still-pending, unchanged identities.
+// The authenticated queue is bounded to two snapshots and their exact IDs.
+export async function releasePending(db,now,columns){
+ const snapshots=(await db.prepare('SELECT source,fetched,payload FROM release_snapshots WHERE fetched>=? AND fetched<=?').bind(now-MAX_AGE,now).all()).results;
+ const queues=[];
+ for(const s of snapshots){
+  const feed=validateFeed({source:s.source,fetched:s.fetched,entries:JSON.parse(s.payload)},s.fetched);
+  if(!feed?.entries.length)continue;
+  const entries=feed.entries, mids=new Map();
+  for(const e of entries)mids.set(e.tmdb,(mids.get(e.tmdb)||0)+1);
+  const rows=(await db.prepare(`SELECT ${columns},tmdb_id FROM titles WHERE count>0 AND status='pending' AND override=0 AND kind=? AND id IN (${entries.map(()=>'?').join(',')}) AND ${discoverableSQL()}`).bind(s.source,...entries.map(e=>e.id)).all()).results;
+  const by=new Map(rows.map(r=>[r.id,r]));
+  const queue=entries.flatMap(e=>{
+   const r=by.get(e.id);
+   return r&&mids.get(e.tmdb)===1&&r.title===e.title&&r.year===e.year&&(r.tmdb_id===null||r.tmdb_id===e.tmdb)?[{e,r}]:[];
+  }).sort((a,b)=>Number(!!b.e.released)-Number(!!a.e.released)||(b.e.released||'').localeCompare(a.e.released||'')||Number(b.e.trending)-Number(a.e.trending)||b.e.popularity-a.e.popularity||a.e.id.localeCompare(b.e.id));
+  queues.push(queue);
+ }
+ const items=[];
+ // Round-robin so current films don't starve current series or vice versa.
+ for(let i=0;items.length<25&&queues.some(q=>i<q.length);i++){
+  for(const q of queues){
+   if(i>=q.length||items.length>=25)continue;
+   const {r,e}=q[i];const {tmdb_id,...row}=r;
+   items.push({...row,releaseTmdb:e.tmdb});
+  }
+ }
+ return {priority:'release',items};
+}
