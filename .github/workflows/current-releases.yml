@@ -1,0 +1,34 @@
+name: Exivum current release feed
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/current-releases.yml']
+  schedule:
+    - cron: "35 8,14,20 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: exivum-current-release-feed
+  cancel-in-progress: false
+jobs:
+  publish-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Read bot snapshots and publish the bounded website feed
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
+          FILM_DB: ${{ secrets.FILM_DB }}
+          SERIES_MONGO_URI: ${{ secrets.SERIES_MONGO_URI }}
+          SERIES_DB: ${{ secrets.SERIES_DB }}
+          SERIES_MONGO_URI_2: ${{ secrets.SERIES_MONGO_URI_2 }}
+          SERIES_DB_2: ${{ secrets.SERIES_DB_2 }}
+        run: python sync/release_feed.py
