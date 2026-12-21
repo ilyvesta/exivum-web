@@ -1,3 +1,4 @@
+import {validateFeed,writeFeed,readFeed} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
@@ -28,7 +29,8 @@ const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.2.2',catalogueQualityGuard:true,qualityGuardRevision:2,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.3.0',releaseFeed:true,catalogueQualityGuard:true,qualityGuardRevision:2,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/releases'&&req.method==='GET'){return json(await readFeed(db,now,fields,listRow),200,true);}
  if(p==='/api/titles'&&req.method==='GET'){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
    const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0));let where=[],args=[];
@@ -56,6 +58,7 @@ export async function route(req,env){
  }
  if(p.startsWith('/api/sync/')||p.startsWith('/api/admin/')){
    const admin=p.startsWith('/api/admin/');if(!await auth(req,env,admin?'ADMIN_TOKEN':'SYNC_TOKEN'))return json({error:'Unauthorized'},401);
+   if(p==='/api/sync/releases'&&req.method==='POST'){const data=validateFeed(await body(req),now);if(!data)return json({error:'Invalid or stale release snapshot'},400);const result=await writeFeed(db,data);return result?json(result):json({error:'Daily sync budget reserved'},423);}
    if(p==='/api/sync/checkpoint'&&req.method==='GET'){
      const source=u.searchParams.get('source');if(!cursorOK(source,''))return json({error:'Invalid source'},400);
      return json(await db.prepare('SELECT cursor,cycles FROM sync_cursor WHERE source=?').bind(source).first()||{cursor:'',cycles:0});
@@ -157,5 +160,5 @@ export async function route(req,env){
  }
  return json({error:'Not found'},404);
 }
-export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
+export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/releases'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
 

@@ -9,4 +9,21 @@
 @media(max-width:520px){.rail{grid-auto-columns:42%;gap:12px}.feature-frame .hero{min-height:390px}.feature-frame .hero-content{padding-bottom:84px}.feature-controls{right:15px;bottom:15px}.discover-bar{padding:14px 0;align-items:flex-start;flex-wrap:wrap}.decade-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-inner .button+.button{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 
-@media(max-width:640px){.top nav{width:100%;min-width:0;overflow:auto;gap:17px;scrollbar-width:thin;padding-bottom:5px}.top nav a{flex:none}}
+/* Discovery ordered around dated releases and audience demand. */
+.feature-frame{touch-action:pan-y;outline-offset:3px}
+.feature-frame .hero img{user-select:none;-webkit-user-drag:none}
+.feature-frame:focus-visible{outline:2px solid var(--gold)}
+.episode-list{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,minmax(0,1fr));grid-auto-columns:clamp(230px,29%,350px);gap:10px;overflow-x:auto;padding:2px 0 10px;scroll-snap-type:x proximity;scrollbar-color:var(--line) transparent}
+.episode-card{display:flex;gap:12px;align-items:center;min-width:0;padding:9px;background:var(--surface);border:1px solid var(--line);border-radius:9px;scroll-snap-align:start}
+.episode-card:hover,.episode-card:focus-visible{border-color:var(--gold)}
+.episode-card .poster{width:48px;flex:0 0 48px;height:66px;aspect-ratio:auto;border-radius:5px}
+.episode-card .placeholder{font-size:7px;overflow:hidden}
+.episode-caption{min-width:0;flex:1}
+.episode-caption h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.episode-caption p{font-size:12px;margin:3px 0 0}
+.episode-date{color:var(--muted)}
+.episode-arrow{font-size:24px;color:var(--gold);flex:none}
+.episode-full{grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));overflow:visible}
+.quality-row .button,.latest-panel .button,.release .button{min-height:44px}
+@media(min-width:720px){.release{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:18px;align-items:center}.release h3,.release .release-tags,.release>p{grid-column:1}.release .button{grid-column:2;grid-row:1/4;margin:0;justify-self:end}}
+@media(max-width:520px){.episode-list{grid-auto-columns:83%;gap:8px}.episode-full{grid-auto-columns:auto}.episode-card{padding:8px}.feature-controls{gap:8px}.feature-frame .hero-content{padding-bottom:72px}}

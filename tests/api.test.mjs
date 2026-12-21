@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFileSync} from 'node:fs';import worker,{cleanRow,searchQuery,metadata} from '../src/worker.mjs';
 const schema=readFileSync(new URL('../migrations/0001_catalogue.sql',import.meta.url),'utf8');
-const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.run());sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
+const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.run());sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
 const token='s'.repeat(48),admin='a'.repeat(48);const row={id:'movie:123456789a',title:'Sample Movie',year:2020,count:2,hits:5,added:1700000000,details:{qualities:['1080p']},digest:'1'.repeat(64)};const series={...row,id:'series:123456789abc',title:'Sample Show',details:{seasons:[{season:1,episodes:[2,1,2],pack:true}]},digest:'2'.repeat(64)};
 const env=()=>({DB:makeDB(),SYNC_TOKEN:token,ADMIN_TOKEN:admin});
 const call=(e,path,data,key)=>worker.fetch(new Request('https://example.test/api/'+path,{method:data===undefined?'GET':'POST',headers:key?{Authorization:'Bearer '+key,'content-type':'application/json'}:{},body:data===undefined?undefined:JSON.stringify(data)}),e);
@@ -115,4 +115,29 @@ test('new live uploader prefixes and dangling bracket years are review candidate
   assert.deepEqual(audit.ids,entries.slice(0,flagged.length).map(x=>x.id));
   assert.equal((await call(e,'title/'+entries[0].id)).status,200);
   assert.equal((await(await call(e,'health')).json()).qualityGuardRevision,2);
+});
+test('briefing feed accepts only fresh verified local titles and date-confirmed episode slots',async()=>{
+ const e=v2env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
+ const movie={...row,id:'movie:0000000055',title:'New Film',year:2026,hits:10};
+ const episode={...v2series,id:'series:000000000055',title:'Airing Show',year:2026};
+ const stale={...v2series,id:'series:000000000056',title:'MST3K',year:1958};
+ assert.equal((await call(e,'sync/v2',{source:'movie',rows:[movie],movies:[],before:'',after:movie.id.split(':')[1],titleOnly:true},token)).status,200);
+ assert.equal((await publish(e,'series',[episode,stale],[])).status,200);
+ const entry=(r,released=today)=>({id:r.id,title:r.title,year:r.year,tmdb:11,popularity:9,trending:true,released});
+ const feed={source:'movie',fetched:now,entries:[entry(movie)]};
+ assert.equal((await call(e,'sync/releases',feed)).status,401);
+ assert.equal((await call(e,'sync/releases',{...feed,fetched:now-90000},token)).status,400);
+ assert.equal((await call(e,'sync/releases',{...feed,entries:[entry(movie,'2999-01-01')]},token)).status,400);
+ assert.equal((await call(e,'sync/releases',feed,token)).status,200);
+ assert.equal((await(await call(e,'sync/releases',feed,token)).json()).changed,0);
+ assert.equal((await call(e,'sync/releases',{source:'series',fetched:now,entries:[{...entry(episode),season:2,episode:8},{...entry(stale),season:1,episode:1}]},token)).status,200);
+ const items=async()=>await(await call(e,'releases')).json();
+ let data=await items();
+ assert.deepEqual(data.movies.map(x=>x.id),[movie.id]);assert.deepEqual(data.episodes.map(x=>x.latest.episode),[8]);assert.deepEqual(data.popularSeries.map(x=>x.id),[episode.id]);
+ await call(e,'sync/releases',{...feed,fetched:now-1,entries:[]},token);assert.equal((await items()).movies.length,1);
+ e.DB.sql.prepare('UPDATE titles SET title=? WHERE id=?').run('Changed identity',movie.id);
+ assert.equal((await items()).movies.length,0);
+ e.DB.sql.prepare('UPDATE release_snapshots SET fetched=?').run(now-90000);
+ assert.equal((await items()).episodes.length,0);
+ assert.equal((await(await call(e,'health')).json()).releaseFeed,true);
 });

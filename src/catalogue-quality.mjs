@@ -20,6 +20,7 @@ export function suspiciousTitleSQL(alias=''){
    `${title} GLOB '* season [0-9]* episode [0-9]*'`,
    `${title} GLOB '* ([12][0-9][0-9][0-9]'`,
    `${title}='12 12 12 12 12 12'`,
+   `(${title}='mst3k' AND ${year}<1988)`,
    `(length(${title})>=24 AND ${title} NOT GLOB '*[^0-9a-f]*')`,
    `(length(${title})>=9 AND ${title} NOT GLOB '*[^0-9]*')`,
    `(${year} IS NOT NULL AND (${year}<1870 OR ${year}>CAST(strftime('%Y','now') AS INTEGER)+8))`
