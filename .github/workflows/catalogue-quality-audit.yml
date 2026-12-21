@@ -1,0 +1,37 @@
+name: Exivum quality and stale-identity audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/catalogue-quality-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: exivum-quality-audit
+  cancel-in-progress: false
+jobs:
+  read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Cross-check flagged public titles against all source databases
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
+          FILM_DB: ${{ secrets.FILM_DB }}
+          SERIES_MONGO_URI: ${{ secrets.SERIES_MONGO_URI }}
+          SERIES_DB: ${{ secrets.SERIES_DB }}
+          SERIES_MONGO_URI_2: ${{ secrets.SERIES_MONGO_URI_2 }}
+          SERIES_DB_2: ${{ secrets.SERIES_DB_2 }}
+        run: python sync/quality_audit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quality-audit
+          path: quality-audit.json
+          retention-days: 3

@@ -1,3 +1,4 @@
+import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
 const imagePath=/^\/[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)$/i;
@@ -27,19 +28,19 @@ const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.2.0',movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.2.1',catalogueQualityGuard:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p==='/api/titles'&&req.method==='GET'){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
    const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0));let where=[],args=[];
    if(kind==='anime')where.push('anime=1');else if(['movie','series'].includes(kind)){where.push('kind=?');args.push(kind);}
    const year=Number(u.searchParams.get('year')),decade=Number(u.searchParams.get('decade'));if(Number.isInteger(year)&&year>=1870&&year<=2200){where.push('year=?');args.push(year);}else if(Number.isInteger(decade)&&decade>=1870&&decade<=2190&&decade%10===0){where.push('year BETWEEN ? AND ?');args.push(decade,decade+9);}
    const genre=(u.searchParams.get('genre')||'').slice(0,60);
-   if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}
+   if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
    const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),page*24).all()).results;return json({items:rows.slice(0,24).map(listRow),more:rows.length>24},200,true);
  }
  if(p==='/api/latest'&&req.method==='GET'){
-   const rows=(await db.prepare(`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')},l.season AS latest_season,l.episode AS latest_episode,l.stamp AS latest_stamp FROM series_latest l JOIN titles t ON t.id=l.id WHERE l.stamp>=? AND (json_extract(t.meta,'$.status') IS NULL OR json_extract(t.meta,'$.status') NOT IN ('Ended','Canceled')) ORDER BY l.stamp DESC,l.id LIMIT 24`).bind(now-30*86400).all()).results;
+   const rows=(await db.prepare(`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')},l.season AS latest_season,l.episode AS latest_episode,l.stamp AS latest_stamp FROM series_latest l JOIN titles t ON t.id=l.id WHERE l.stamp>=? AND ${discoverableSQL('t.')} AND (json_extract(t.meta,'$.status') IS NULL OR json_extract(t.meta,'$.status') NOT IN ('Ended','Canceled')) ORDER BY l.stamp DESC,l.id LIMIT 24`).bind(now-30*86400).all()).results;
    return json({items:rows.map(r=>({...listRow(r),latest:{season:r.latest_season,episode:r.latest_episode,stamp:r.latest_stamp}}))},200,true);
  }
  if(p.startsWith('/api/files/')&&req.method==='GET'){
@@ -58,6 +59,13 @@ export async function route(req,env){
    if(p==='/api/sync/checkpoint'&&req.method==='GET'){
      const source=u.searchParams.get('source');if(!cursorOK(source,''))return json({error:'Invalid source'},400);
      return json(await db.prepare('SELECT cursor,cycles FROM sync_cursor WHERE source=?').bind(source).first()||{cursor:'',cycles:0});
+   }
+   // Read-only audit keyset; independent of the production sync/reconcile cursors.
+   if(p==='/api/sync/quality-audit'&&req.method==='GET'){
+     const source=u.searchParams.get('source'),after=u.searchParams.get('after')||'';
+     if(!cursorOK(source,after))return json({error:'Invalid audit cursor'},400);
+     const rows=(await db.prepare(`SELECT id FROM titles WHERE id>? AND id<? AND ${suspiciousTitleSQL()} ORDER BY id LIMIT 100`).bind(source+':'+after,source+':g').all()).results;
+     return json({ids:rows.map(r=>r.id),after:rows.length===100?rows.at(-1).id.split(':')[1]:null});
    }
    if(p==='/api/sync/reconcile'&&req.method==='GET'){
      const source=u.searchParams.get('source');if(!cursorOK(source,''))return json({error:'Invalid source'},400);
@@ -124,8 +132,8 @@ export async function route(req,env){
      const columns='id,kind,title,year,digest,checked';
      // Only bounded, authenticated pending reads; verified IDs never override review or manual matches.
      if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
-     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND id IN (SELECT id FROM titles ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
-     return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
+     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
+     return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ${admin?'':'AND '+discoverableSQL()} ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
    }
    if((p==='/api/sync/metadata'||p==='/api/admin/metadata')&&req.method==='POST'){
      const b=await body(req);if(!ID.test(b.id)||!['matched','review','pending'].includes(b.status)||(!admin&&!/^[a-f0-9]{64}$/.test(b.digest||'')))return json({error:'Invalid metadata'},400);
@@ -150,3 +158,4 @@ export async function route(req,env){
  return json({error:'Not found'},404);
 }
 export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
+
