@@ -180,7 +180,7 @@ test('verified catalogue discovery excludes pending and posterless rows but norm
 test('metadata shortlist, release shortlist and title search use primary-key lookups instead of scanning pending titles',async()=>{
  const e=v2env();await publish(e,'movie',[row],[movie]);const plans=[],prepare=e.DB.prepare;
  e.DB.prepare=q=>{const st=prepare(q);if(q.includes('INDEXED BY sqlite_autoindex_titles_1')){
- const bind=st.bind;st.bind=(...args)=>{plans.push({q,detail:e.DB.sql.prepare('EXPLAIN QUERY PLAN '+q).all(...args).map(x=>x.detail)});return bind(...args)};}return st};
+ const record=args=>plans.push({q,detail:e.DB.sql.prepare('EXPLAIN QUERY PLAN '+q).all(...args).map(x=>x.detail)});const bind=st.bind;st.bind=(...args)=>{record(args);return bind(...args)};if(!q.includes('?')){const all=st.all;st.all=()=>{record([]);return all()}};}return st};
  const pending=await(await call(e,'sync/pending?id='+row.id,undefined,token)).json();assert.equal(pending.items[0].id,row.id);
  await call(e,'sync/pending?order=popular',undefined,token);await call(e,'titles?q=Movie');await call(e,'suggest?q=Movie');
  const now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
