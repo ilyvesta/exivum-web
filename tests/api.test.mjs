@@ -176,3 +176,16 @@ test('verified catalogue discovery excludes pending and posterless rows but norm
  assert.deepEqual((await(await call(e,'titles?verified=1&genre=Drama')).json()).items.map(x=>x.id),[row.id]);
  assert.deepEqual((await(await call(e,'titles?q=Raw+Recovery')).json()).items.map(x=>x.id),[pending.id]);
 });
+
+test('metadata shortlist, release shortlist and title search use primary-key lookups instead of scanning pending titles',async()=>{
+ const e=v2env();await publish(e,'movie',[row],[movie]);const plans=[],prepare=e.DB.prepare;
+ e.DB.prepare=q=>{const st=prepare(q);if(q.includes('INDEXED BY sqlite_autoindex_titles_1')){
+ const bind=st.bind;st.bind=(...args)=>{plans.push({q,detail:e.DB.sql.prepare('EXPLAIN QUERY PLAN '+q).all(...args).map(x=>x.detail)});return bind(...args)};}return st};
+ const pending=await(await call(e,'sync/pending?id='+row.id,undefined,token)).json();assert.equal(pending.items[0].id,row.id);
+ await call(e,'sync/pending?order=popular',undefined,token);await call(e,'titles?q=Movie');await call(e,'suggest?q=Movie');
+ const now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
+ await call(e,'sync/releases',{source:'movie',fetched:now,entries:[{id:row.id,title:row.title,year:row.year,tmdb:11,popularity:9,trending:true,released:today}]},token);
+ await call(e,'sync/pending?order=release',undefined,token);
+ assert.ok(plans.length>=5,JSON.stringify(plans));
+ for(const {q,detail} of plans){assert.ok(detail.some(d=>d.includes('SEARCH titles USING INDEX sqlite_autoindex_titles_1')),JSON.stringify({q,detail}));assert.ok(!detail.some(d=>/SCAN titles USING INDEX (review|pending_recent|kind_year_recent)/.test(d)),JSON.stringify(detail));}
+});

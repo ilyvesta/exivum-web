@@ -35,16 +35,17 @@ export async function route(req,env){
  if(p==='/api/awards'&&req.method==='GET'){
    const name=u.searchParams.get('collection')||'',c=Object.hasOwn(collections,name)?collections[name]:null;if(!c)return json({error:'Not found'},404);
    const page=Math.min(20,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0)),size=18,entries=c.entries.slice(page*size,(page+1)*size);
-   const statements=entries.map(e=>db.prepare(`SELECT ${fields} FROM titles WHERE kind='movie' AND year=? AND count>0 AND id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 200) AND ${discoverableSQL()} LIMIT 30`).bind(e.year,searchQuery(e.title)));
-   const results=statements.length?await db.batch(statements):[];
-   return json({title:c.title,description:c.description,source:c.source,items:entries.map((e,i)=>{const r=matchingAward(e,results[i]?.results||[]);return {...e,film:r?listRow(r):null}}),more:(page+1)*size<c.entries.length},200,true);
+   const statements=entries.map(e=>db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE kind='movie' AND year=? AND count>0 AND id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 200) AND ${discoverableSQL()} LIMIT 30`).bind(e.year,searchQuery(e.title)));
+   let results=[],catalogueAvailable=true;
+   try{if(statements.length)results=await db.batch(statements)}catch(e){catalogueAvailable=false;console.warn('Award catalogue lookup unavailable');}
+   return json({title:c.title,description:c.description,source:c.source,catalogueAvailable,items:entries.map((e,i)=>{const r=matchingAward(e,results[i]?.results||[]);return {...e,film:r?listRow(r):null}}),more:(page+1)*size<c.entries.length},200,catalogueAvailable);
  }
  if(p==='/api/suggest'&&req.method==='GET'){
    const raw=(u.searchParams.get('q')||'').trim().slice(0,120),q=searchQuery(raw);
    if(raw.length<3||!q)return json({items:[]},200,true);
    // FTS bounds the candidate set. Exact title and leading title-prefix matches
    // take precedence over catalogue hits; suspicious names remain out of suggestions.
-   const rows=(await db.prepare(`SELECT ${fields} FROM titles WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY CASE WHEN lower(title)=lower(?) THEN 0 WHEN instr(lower(title),lower(?))=1 THEN 1 ELSE 2 END,hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
+   const rows=(await db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY CASE WHEN lower(title)=lower(?) THEN 0 WHEN instr(lower(title),lower(?))=1 THEN 1 ELSE 2 END,hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
    return json({items:rows.map(listRow)},200,true);
  }
  if(p==='/api/titles'&&req.method==='GET'){
@@ -55,7 +56,7 @@ export async function route(req,env){
    const genre=(u.searchParams.get('genre')||'').slice(0,60);
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
    if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
-   const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
+   const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
    const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),page*24).all()).results;return json({items:rows.slice(0,24).map(listRow),more:rows.length>24},200,true);
  }
  if(p==='/api/latest'&&req.method==='GET'){
@@ -150,10 +151,11 @@ export async function route(req,env){
      if(ids.length&&(admin||ids.length>60||ids.some(id=>!ID.test(id))||new Set(ids).size!==ids.length))return json({error:'Invalid seed candidates'},400);
      const order=u.searchParams.get('order');
      const columns='id,kind,title,year,digest,checked';
-     // Only bounded, authenticated pending reads; verified IDs never override review or manual matches.
-     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
+     // Force the primary-key lookup: otherwise SQLite may scan the entire pending-status index for a 60-ID seed batch.
+     // No schema changes; sqlite_autoindex_titles_1 is the existing TEXT PRIMARY KEY index.
+     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
      if(!admin&&order==='release')return json(await releasePending(db,now,columns));
-     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
+     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles INDEXED BY popular ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
      return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ${admin?'':'AND '+discoverableSQL()} ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
    }
    if((p==='/api/sync/metadata'||p==='/api/admin/metadata')&&req.method==='POST'){
