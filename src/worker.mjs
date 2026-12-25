@@ -39,6 +39,14 @@ export async function route(req,env){
    const results=statements.length?await db.batch(statements):[];
    return json({title:c.title,description:c.description,source:c.source,items:entries.map((e,i)=>{const r=matchingAward(e,results[i]?.results||[]);return {...e,film:r?listRow(r):null}}),more:(page+1)*size<c.entries.length},200,true);
  }
+ if(p==='/api/suggest'&&req.method==='GET'){
+   const raw=(u.searchParams.get('q')||'').trim().slice(0,120),q=searchQuery(raw);
+   if(raw.length<3||!q)return json({items:[]},200,true);
+   // FTS bounds the candidate set. Exact title and leading title-prefix matches
+   // take precedence over catalogue hits; suspicious names remain out of suggestions.
+   const rows=(await db.prepare(`SELECT ${fields} FROM titles WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY CASE WHEN lower(title)=lower(?) THEN 0 WHEN instr(lower(title),lower(?))=1 THEN 1 ELSE 2 END,hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
+   return json({items:rows.map(listRow)},200,true);
+ }
  if(p==='/api/titles'&&req.method==='GET'){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
    const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0));let where=[],args=[];
@@ -177,5 +185,5 @@ export async function route(req,env){
  }
  return json({error:'Not found'},404);
 }
-export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/awards'||p==='/api/releases'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
+export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/suggest'||p==='/api/awards'||p==='/api/releases'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
 
