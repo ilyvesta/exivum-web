@@ -1,7 +1,7 @@
 name: Exivum discovery verification
 on:
   push:
-    branches: [cinephile-discovery-20261225]
+    branches: [cinephile-discovery-20261225, d1-read-efficiency-20261225]
   workflow_dispatch:
 permissions:
   contents: read
