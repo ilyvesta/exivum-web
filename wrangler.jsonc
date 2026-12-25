@@ -28,7 +28,7 @@
     "enabled": false
   },
   "vars": {
-    "SERIES_WEB_LINKS": "no"
+    "SERIES_WEB_LINKS": "yes"
   },
   "preview_urls": false
 }
