@@ -245,18 +245,32 @@ def main():
     if not base.env('EXIVUM_URL').startswith('https://'):p.error('HTTPS required')
     if not (0<=a.movies<=8000 and 0<=a.series<=2000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
     try:
-        if a.movie_title_first and a.movies:
-            # Deployment can lag a main-branch workflow push. Do not fall back
-            # to reading/uploading releases against an older Worker.
-            if not base.api('health').get('movieTitleOnly'):
-                print('Title-first Worker deployment pending; no import performed.');return
         if a.match:
             i,m=a.match
             if not base.ID.fullmatch(i):p.error('Invalid ID')
             base.api('admin/metadata',dict(base.get_metadata(i.split(':')[0],int(m)),id=i),admin=True);return
+        health=base.api('health')
+        if a.movie_title_first and a.movies and not health.get('movieTitleOnly'):
+            # Deployment can lag a main-branch workflow push. Do not fall back
+            # to reading/uploading releases against an older Worker.
+            print('Title-first Worker deployment pending; no import performed.');return
+        if health.get('budgetStatus'):
+            budget=base.api('sync/budget')
+            print('SYNC_BUDGET',json.dumps(budget,sort_keys=True),flush=True)
+            remaining=budget['bulkRemaining']
+            if remaining<=0:
+                print('Bulk write window exhausted; no provider or source queries. Checkpoints retained.',flush=True);return
+            if a.enrich and remaining<120:
+                print('Insufficient available budget for metadata reservation; enrichment deferred.',flush=True);a.enrich=0
         if a.enrich:
             from metadata_seed import enrich_priority
-            enrich_priority(a.enrich,a.seed_dir)
+            try:
+                enrich_priority(a.enrich,a.seed_dir)
+            except base.TMDBRequestError:
+                if not (a.movies or a.series or a.reconcile):raise
+                # A provider outage must not block the independent title import.
+                # Do not catch catalogue failures, quota stops or source errors here.
+                print('::warning::TMDB request failed; metadata paused for this run, continuing catalogue import.',flush=True)
         first_only=False
         if a.first_sweep_only or a.movie_title_first:
             checkpoints=[base.api('sync/checkpoint?source='+kind) for kind in ('movie','series')]

@@ -263,3 +263,22 @@ test('verified popular series queue is private, exact and cannot overwrite chang
  assert.deepEqual((await(await call(e,'titles?kind=series&genre=Comedy')).json()).items.map(x=>x.id),[good.id]);
  assert.equal(e.DB.sql.prepare('SELECT status FROM titles WHERE id=?').get(conflict.id).status,'review');
 });
+
+test('private budget check and stale or repeated metadata never use additional budget',async()=>{
+ const e=v2env();await publish(e,'movie',[row],[movie]);
+ const read=async()=>{const r=await call(e,'sync/budget',undefined,token);assert.equal(r.status,200);return r.json()};
+ assert.equal((await call(e,'sync/budget')).status,401);
+ const initial=await read();assert.equal(initial.dailyCeiling,75000);assert.equal(initial.bulkRemaining,Math.max(0,initial.bulkCeiling-initial.used));assert.deepEqual(await read(),initial);
+ const m={id:row.id,digest:row.digest,status:'matched',tmdb_id:246,meta:{genres:['Drama']}};
+ assert.equal((await(await call(e,'sync/metadata',{...m,digest:'9'.repeat(64)},token)).json()).changed,0);
+ assert.deepEqual(await read(),initial);
+ assert.equal((await(await call(e,'sync/metadata',m,token)).json()).changed,1);
+ const matched=await read();assert.ok(matched.used>initial.used);
+ assert.equal((await(await call(e,'sync/metadata',{...m,tmdb_id:999},token)).json()).changed,0);
+ assert.deepEqual(await read(),matched);
+ assert.equal((await(await call(e,'title/'+row.id)).json()).tmdb_id,246);
+ await call(e,'admin/metadata',{...m,tmdb_id:444},admin);
+ const locked=await read();
+ assert.equal((await(await call(e,'sync/metadata',m,token)).json()).changed,0);
+ assert.deepEqual(await read(),locked);
+});

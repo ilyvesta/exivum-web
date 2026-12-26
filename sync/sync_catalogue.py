@@ -31,8 +31,14 @@ def request(url, token, payload=None):
 def api(path,payload=None,admin=False):
     return request(env('EXIVUM_URL').rstrip('/')+'/api/'+path,env('ADMIN_TOKEN' if admin else 'SYNC_TOKEN'),payload)
 
+class TMDBRequestError(RuntimeError):
+    """Provider request failed; distinct from a catalogue or source failure."""
+
 def tmdb(path,**params):
-    return request('https://api.themoviedb.org/3/'+path+('?'+urlencode(params) if params else ''),env('TMDB_READ_TOKEN'))
+    try:
+        return request('https://api.themoviedb.org/3/'+path+('?'+urlencode(params) if params else ''),env('TMDB_READ_TOKEN'))
+    except RuntimeError as e:
+        raise TMDBRequestError(str(e)) from None
 
 def norm(x):
     x=unicodedata.normalize('NFKD',str(x or '')).casefold()

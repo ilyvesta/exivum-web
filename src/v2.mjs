@@ -27,6 +27,13 @@ export function writeCeiling(now = new Date(), priority = false) {
  const unlocked = (Math.floor(now.getUTCHours() / 4) + 1) * (DAILY_WRITE_BUDGET / 6);
  return priority ? DAILY_WRITE_BUDGET : unlocked - 1000;
 }
+// Read-only diagnostic; the reservation below remains the sole authority.
+export async function budgetStatus(db, now = new Date()) {
+ const day=now.toISOString().slice(0,10);
+ const row=await db.prepare('SELECT units FROM sync_budget WHERE day=?').bind(day).first();
+ const used=row?.units??0, bulkCeiling=writeCeiling(now), dailyCeiling=DAILY_WRITE_BUDGET;
+ return {day,used,bulkCeiling,dailyCeiling,bulkRemaining:Math.max(0,bulkCeiling-used),priorityRemaining:Math.max(0,dailyCeiling-used)};
+}
 export async function reserve(db, units, {priority = false, now = new Date()} = {}) {
  const ceiling = writeCeiling(now, priority);
  if (!Number.isSafeInteger(units) || units <= 0 || units > ceiling) return null;
