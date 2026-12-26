@@ -1,0 +1,38 @@
+name: Popular series metadata proof (read only)
+on:
+  pull_request:
+    paths: ['sync/verify_series_metadata.py','sync/series_review_candidates.json','tests/test_series_review_proof.py','.github/workflows/series-review-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: vars.TMDB_ENABLED != 'no'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r sync/requirements.txt
+      - name: Verify public attribution before provider requests and fetch pinned registry
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+        run: |
+          set -eu
+          logo=$(curl --fail --silent --max-time 20 "${EXIVUM_URL%/}/tmdb-logo.svg" | sha256sum | cut -d' ' -f1)
+          [ "$logo" = d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b ]
+          curl --fail --silent --max-time 20 "${EXIVUM_URL%/}/" | grep -q 'src="/tmdb-logo.svg"'
+          mkdir -p .metadata-seeds
+          curl --fail --location --max-time 45 --max-filesize 8000000 https://raw.githubusercontent.com/ilyvesta/seriesbot/af5eec2609dc299e1e97f6fa2ecbe69a0c4c02af/series-metadata.json -o .metadata-seeds/series-metadata.json
+      - name: Run read-only proof against both source clusters and TMDB
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          SERIES_MONGO_URI: ${{ secrets.SERIES_MONGO_URI }}
+          SERIES_DB: ${{ secrets.SERIES_DB }}
+          SERIES_MONGO_URI_2: ${{ secrets.SERIES_MONGO_URI_2 }}
+          SERIES_DB_2: ${{ secrets.SERIES_DB_2 }}
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+        run: python sync/verify_series_metadata.py

@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "series:a9466e5984c6",
+      "title": "Family Guy",
+      "year": null
+    },
+    {
+      "id": "series:bac004a7e815",
+      "title": "Greys Anatomy",
+      "year": null
+    },
+    {
+      "id": "series:86611f201e7e",
+      "title": "Silo",
+      "year": null
+    },
+    {
+      "id": "series:82553d1179a1",
+      "title": "Smallville",
+      "year": null
+    },
+    {
+      "id": "series:cd66d1b751fe",
+      "title": "Prison Break",
+      "year": null
+    },
+    {
+      "id": "series:58054c1895c0",
+      "title": "Attack on Titan",
+      "year": null
+    },
+    {
+      "id": "series:ba42fc31082f",
+      "title": "12 12 12",
+      "year": null
+    },
+    {
+      "id": "series:dce94fb78f27",
+      "title": "Hunter x Hunter",
+      "year": null
+    },
+    {
+      "id": "series:bdd50b0a4d57",
+      "title": "The Sopranos",
+      "year": null
+    },
+    {
+      "id": "series:93a8179ed5f9",
+      "title": "Demon Slayer Kimetsu no Yaiba",
+      "year": null
+    },
+    {
+      "id": "series:b1c1aa127da9",
+      "title": "Boy Meets World",
+      "year": null
+    },
+    {
+      "id": "series:d4210aa1f6fb",
+      "title": "Vikings",
+      "year": 2014
+    },
+    {
+      "id": "series:70ec68b7cb25",
+      "title": "Adventure Time",
+      "year": null
+    },
+    {
+      "id": "series:7073d0fab1ea",
+      "title": "Merlin",
+      "year": null
+    },
+    {
+      "id": "series:048c610c5f10",
+      "title": "Abbott Elementary",
+      "year": null
+    },
+    {
+      "id": "series:e443f0ebe5d4",
+      "title": "Miraculous Tales of Ladybug and Cat Noir",
+      "year": null
+    },
+    {
+      "id": "series:ea37465fb521",
+      "title": "Homeland",
+      "year": null
+    },
+    {
+      "id": "series:b573f24e55d6",
+      "title": "Power",
+      "year": null
+    },
+    {
+      "id": "series:c46ea1b58967",
+      "title": "Jujutsu Kaisen",
+      "year": null
+    },
+    {
+      "id": "series:6cfb8375fba5",
+      "title": "Black Clover",
+      "year": null
+    },
+    {
+      "id": "series:df78d3c5d082",
+      "title": "Suits",
+      "year": null
+    },
+    {
+      "id": "series:e53ebd8382f1",
+      "title": "Money Heist",
+      "year": null
+    },
+    {
+      "id": "series:ba91a0192087",
+      "title": "American Dad",
+      "year": null
+    },
+    {
+      "id": "series:649ed275a480",
+      "title": "Agents of SHIELD",
+      "year": null
+    },
+    {
+      "id": "series:920985dee93d",
+      "title": "Snowfall",
+      "year": null
+    },
+    {
+      "id": "series:b32e11542692",
+      "title": "Superbook",
+      "year": null
+    },
+    {
+      "id": "series:3d9209c4598b",
+      "title": "Friends",
+      "year": null
+    },
+    {
+      "id": "series:a842256c99e9",
+      "title": "House M D",
+      "year": null
+    },
+    {
+      "id": "series:ba6fd6ca8cce",
+      "title": "Gossip Girl",
+      "year": null
+    },
+    {
+      "id": "series:61df6b5cf313",
+      "title": "Lupin",
+      "year": null
+    },
+    {
+      "id": "series:ec26cdce3f6a",
+      "title": "Boardwalk Empire",
+      "year": null
+    },
+    {
+      "id": "series:ed3eb25d5754",
+      "title": "Beauty in Black",
+      "year": null
+    },
+    {
+      "id": "series:bddbc6cd866f",
+      "title": "Daredevil",
+      "year": null
+    },
+    {
+      "id": "series:e654745f446f",
+      "title": "Fire Force",
+      "year": null
+    },
+    {
+      "id": "series:79b684fb13a5",
+      "title": "The Boys",
+      "year": null
+    },
+    {
+      "id": "series:b4b0cf0ac175",
+      "title": "Justice League",
+      "year": null
+    },
+    {
+      "id": "series:8b7dc142ed91",
+      "title": "The Good Wife",
+      "year": null
+    },
+    {
+      "id": "series:b598e4b15a00",
+      "title": "Death Note",
+      "year": null
+    },
+    {
+      "id": "series:e56b751c077c",
+      "title": "Love Death and Robots",
+      "year": null
+    },
+    {
+      "id": "series:90d512c23e9d",
+      "title": "East of Eden",
+      "year": null
+    },
+    {
+      "id": "series:e542cc394c98",
+      "title": "The Diplomat",
+      "year": null
+    },
+    {
+      "id": "series:e67aa97bef58",
+      "title": "True Detective",
+      "year": 2014
+    },
+    {
+      "id": "series:ea1761e93aa5",
+      "title": "Bleach",
+      "year": null
+    },
+    {
+      "id": "series:33def0c57475",
+      "title": "Boruto",
+      "year": null
+    },
+    {
+      "id": "series:8e545fbbfb6d",
+      "title": "Star Wars Rebels",
+      "year": null
+    },
+    {
+      "id": "series:d97e54c05838",
+      "title": "Bungo Stray Dogs",
+      "year": null
+    },
+    {
+      "id": "series:4d71003c567f",
+      "title": "Desperate Housewives",
+      "year": null
+    },
+    {
+      "id": "series:e56a05d04de2",
+      "title": "Billions",
+      "year": null
+    },
+    {
+      "id": "series:687b3f3aa7e8",
+      "title": "Mad Men",
+      "year": null
+    },
+    {
+      "id": "series:e1d11ab5eb56",
+      "title": "Lanterns",
+      "year": null
+    }
+  ]
+}
