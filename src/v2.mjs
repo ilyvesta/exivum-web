@@ -20,12 +20,19 @@ export function movieList(r){
  return {id:r.id,digest:r.digest,files:JSON.stringify(files),truncated:r.truncated?1:0};
 }
 export function cursorOK(source,cursor){return ['movie','series'].includes(source)&&typeof cursor==='string'&&(cursor===''||new RegExp(source==='movie'?'^[a-f0-9]{10}$':'^[a-f0-9]{12}$').test(cursor));}
-// Persistent conservative account-side reservation. Manual runs share the cap.
-export async function reserve(db,units){
- if(!Number.isSafeInteger(units)||units<=0||units>75000)return null;
- const day=new Date().toISOString().slice(0,10);
- const result=await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=75000 RETURNING units').bind(day,units).first();
- return result?{day,units}:null;
+// Shared conservative UTC-day budget. Unlock six equal windows over the day,
+// retaining headroom for the scheduled release briefings.
+export const DAILY_WRITE_BUDGET = 75000;
+export function writeCeiling(now = new Date(), priority = false) {
+ const unlocked = (Math.floor(now.getUTCHours() / 4) + 1) * (DAILY_WRITE_BUDGET / 6);
+ return priority ? DAILY_WRITE_BUDGET : unlocked - 1000;
+}
+export async function reserve(db, units, {priority = false, now = new Date()} = {}) {
+ const ceiling = writeCeiling(now, priority);
+ if (!Number.isSafeInteger(units) || units <= 0 || units > ceiling) return null;
+ const day = now.toISOString().slice(0,10);
+ const result = await db.prepare('INSERT INTO sync_budget(day,units) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET units=units+excluded.units WHERE units+excluded.units<=? RETURNING units').bind(day,units,ceiling).first();
+ return result ? {day,units} : null;
 }
 export function latestStatement(db,row){const d=JSON.parse(row.details);const l=d.latest;if(row.kind!=='series'||d.v!==2)return null;
  return l?.stamp?db.prepare('INSERT INTO series_latest(id,stamp,season,episode) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,season=excluded.season,episode=excluded.episode WHERE stamp<>excluded.stamp OR season<>excluded.season OR episode<>excluded.episode').bind(row.id,l.stamp,l.season,l.episode):db.prepare('DELETE FROM series_latest WHERE id=?').bind(row.id);
