@@ -1,0 +1,21 @@
+name: Vesta operational health (read only)
+on:
+  pull_request:
+    paths: ['sync/health_report.py','tests/test_health_report.py','.github/workflows/operations-health.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read website health, cursor state, budget and release freshness
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: python sync/health_report.py

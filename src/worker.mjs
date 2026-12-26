@@ -2,7 +2,7 @@ import {collections,matchingAward} from './awards.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
 import {verifiedSeriesPending} from './verified-series.mjs';
-import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
+import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,budgetStatus,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
 const imagePath=/^\/[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)$/i;
 const text=(x,n=300)=>typeof x==='string'?x.trim().slice(0,n):'';
@@ -31,7 +31,7 @@ const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.3.3',releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.3.4',budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p==='/api/releases'&&req.method==='GET'){return json(await readFeed(db,now,fields,listRow),200,true);}
  if(p==='/api/awards'&&req.method==='GET'){
    const name=u.searchParams.get('collection')||'',c=Object.hasOwn(collections,name)?collections[name]:null;if(!c)return json({error:'Not found'},404);
@@ -77,6 +77,7 @@ export async function route(req,env){
  }
  if(p.startsWith('/api/sync/')||p.startsWith('/api/admin/')){
    const admin=p.startsWith('/api/admin/');if(!await auth(req,env,admin?'ADMIN_TOKEN':'SYNC_TOKEN'))return json({error:'Unauthorized'},401);
+   if(p==='/api/sync/budget'&&req.method==='GET')return json(await budgetStatus(db));
    if(p==='/api/sync/releases'&&req.method==='POST'){const data=validateFeed(await body(req),now);if(!data)return json({error:'Invalid or stale release snapshot'},400);const result=await writeFeed(db,data);return result?json(result):json({error:'Daily sync budget reserved'},423);}
    if(p==='/api/sync/checkpoint'&&req.method==='GET'){
      const source=u.searchParams.get('source');if(!cursorOK(source,''))return json({error:'Invalid source'},400);
@@ -175,14 +176,16 @@ export async function route(req,env){
        const queue=await releasePending(db,now,'id,kind,title,year,digest,checked');
        if(!queue.items.some(r=>r.id===b.id&&r.digest===b.digest&&r.releaseTmdb===mid))return json({ok:true,changed:0});
      }
-     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(priorityMatch?" AND status IN ('pending','review') AND (tmdb_id IS NULL OR tmdb_id=?)":'');
+     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(priorityMatch?" AND status IN ('pending','review') AND (tmdb_id IS NULL OR tmdb_id=?)":" AND status='pending'");
      const statement=db.prepare(`UPDATE titles SET tmdb_id=?,meta=?,status=?,anime=?,override=?,checked=? WHERE ${guard}`);
      const full=b.status==='matched'?metadata(b.meta):{};const args=[mid||null,JSON.stringify(full),b.status,b.id.startsWith('series:')&&b.status==='matched'&&b.anime?1:0,admin&&b.status==='matched'?1:0,now,b.id];if(!admin)args.push(b.digest);if(priorityMatch)args.push(mid);
      if(!env.MOVIES){const result=await statement.bind(...args).run();return json({ok:true,changed:result.meta.changes});}
-     if(await storageFull(db)||(b.status==='matched'&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
-     const reservation=await reserve(db,120);if(!reservation)return json({error:'Daily sync budget reserved'},423);
+     // Check the identity and status before charging any budget. Retries,
+     // stale digests and locked/already-matched rows must be free no-ops.
      const ga=admin?[b.id]:[b.id,b.digest,...(priorityMatch?[mid]:[])];
      const current=await db.prepare(`SELECT id FROM titles WHERE ${guard}`).bind(...ga).first();if(!current){return json({ok:true,changed:0});}
+     if(await storageFull(db)||(b.status==='matched'&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
+     const reservation=await reserve(db,120);if(!reservation)return json({error:'Daily sync budget reserved'},423);
      const extraResults=[];
      if(b.status==='matched'){
        const packed=await packMetadata(full);args[1]=JSON.stringify(packed.card);

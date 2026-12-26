@@ -1,5 +1,7 @@
 # Exivum Web v2.0 — deployment and operation
 
+**Current operators:** read [VESTA_HANDOVER.md](VESTA_HANDOVER.md) first. The deployment instructions below are historical; the current Worker is already deployed, season links are enabled, and current schedules, write guards and recovery restrictions are recorded in the handover.
+
 This is an upgrade to the existing `exivum-web` Worker, not a new hosting project. It stores metadata and catalogue references only; Telegram remains responsible for delivery and access checks. Use only media you have the rights to distribute. No live infrastructure was modified during development.
 
 ## 1. Prepare Cloudflare (phone-friendly)
