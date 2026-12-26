@@ -114,7 +114,7 @@ test('new live uploader prefixes and dangling bracket years are review candidate
   const audit=await(await call(e,'sync/quality-audit?source=movie',undefined,token)).json();
   assert.deepEqual(audit.ids,entries.slice(0,flagged.length).map(x=>x.id));
   assert.equal((await call(e,'title/'+entries[0].id)).status,200);
-  assert.equal((await(await call(e,'health')).json()).qualityGuardRevision,3);
+  assert.equal((await(await call(e,'health')).json()).qualityGuardRevision,4);
 });
 test('briefing feed accepts only fresh verified local titles and date-confirmed episode slots',async()=>{
  const e=v2env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
@@ -152,7 +152,7 @@ test('latest episode feed prioritizes currently trending titles on the same rele
  assert.deepEqual(data.episodes.map(x=>x.id),[premiere.id,other.id]);
 });
 
-test('release enrichment queue is private, current, unique and pending only',async()=>{
+test('release enrichment queue is private, current, unique and unresolved only',async()=>{
  const e=env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
  const m={...row,title:'Fresh Film',year:2026},s={...series,title:'Fresh Show',year:2026};
  const popular={...row,id:'movie:123456789e',title:'Popular Film',year:2026};
@@ -198,4 +198,43 @@ test('metadata shortlist, release shortlist and title search use primary-key loo
  await call(e,'sync/pending?order=release',undefined,token);
  assert.ok(plans.length>=5,JSON.stringify(plans));
  for(const {q,detail} of plans){assert.ok(detail.some(d=>d.includes('SEARCH titles USING INDEX sqlite_autoindex_titles_1')),JSON.stringify({q,detail}));assert.ok(!detail.some(d=>/SCAN titles USING INDEX (review|pending_recent|kind_year_recent)/.test(d)),JSON.stringify(detail));}
+});
+
+test('new source-confirmed labels stay out of unresolved film discovery but retain search and legitimate titles',async()=>{
+ const e=v2env();
+ const flagged=['MoviezzClub Jack Reacher Never Go Back','ML Anugraheethan Antony','TM LMO Deep Impact','Cinematic world Notebook','Mc Media Bachelor Party','Horror Box Cabin Fever','Rarefilms The Wind Will Carry Us','PM Linkz Annabelle','TamilDubbed Toy Story 2','Dvdd World Seventh Son','Moviez Time 211','SF Links The Guardians','cinemaathattakam chanel Rigodon','a2z moviez Danny','Movies Trigger Interstellar','Mallu Rockers Decoys','bb movie Outside the Wire','Sinhala Movies Pitasakwala','CinemaBucket Nenjam Marappathillai','PM Mallu Love Action Drama','ACF movies Anjani Putra','Avengers Infinity War 2018-Bluray-RiPFLIX','Alpha 2018[BDRip MultiAudio x'];
+ const valid=['Tamil Padam','Hindi Medium','Horror Box','12 Angry Men','The Wind Will Carry Us','Notebook','Cinematic World'];
+ const entries=[...flagged,...valid].map((title,i)=>({...row,title,id:'movie:'+String(i+1).padStart(10,'0'),hits:100-i}));
+ assert.equal((await call(e,'sync/v2',{source:'movie',rows:entries,movies:[],before:'',after:entries.at(-1).id.split(':')[1],titleOnly:true},token)).status,200);
+ const first=await(await call(e,'titles?kind=movie&sort=popular')).json();
+ assert.deepEqual(first.items.map(r=>r.title),valid);
+ assert.deepEqual((await(await call(e,'sync/quality-audit?source=movie',undefined,token)).json()).ids,entries.slice(0,flagged.length).map(x=>x.id));
+ assert.equal((await(await call(e,'titles?q=MoviezzClub')).json()).items[0].id,entries[0].id);
+ assert.equal((await call(e,'title/'+entries[0].id)).status,200);
+ assert.deepEqual((await(await call(e,'suggest?q=MoviezzClub')).json()).items,[]);
+ await call(e,'sync/metadata',{id:entries[1].id,digest:entries[1].digest,status:'matched',tmdb_id:987,meta:{poster:'/a.jpg'}},token);
+ assert.equal((await(await call(e,'titles?kind=movie&sort=popular')).json()).items[0].id,entries[1].id);
+ assert.equal(e.DB.sql.prepare('SELECT count(*) n FROM titles').get().n,entries.length);
+});
+test('fresh release evidence can resolve reviewed identities without touching conflicts or locks',async()=>{
+ const e=v2env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
+ const cases=['reviewed','conflict','locked','matched','changed','ambiguous','other','old'].map((title,i)=>({...v2series,id:'series:'+String(i+101).padStart(12,'0'),title,year:null,digest:String(i+1).repeat(64)}));
+ assert.equal((await publish(e,'series',cases,[])).status,200);
+ const [good,conflict,locked,matched,changed,duplicate,other,old]=cases;
+ for(const r of cases)e.DB.sql.prepare("UPDATE titles SET status='review' WHERE id=?").run(r.id);
+ e.DB.sql.prepare("UPDATE titles SET tmdb_id=300 WHERE id=?").run(conflict.id);
+ e.DB.sql.prepare("UPDATE titles SET override=1 WHERE id=?").run(locked.id);
+ e.DB.sql.prepare("UPDATE titles SET status='matched',tmdb_id=104 WHERE id=?").run(matched.id);
+ const entries=cases.slice(0,7).map((r,i)=>({id:r.id,title:r===changed?'Earlier title':r.title,year:null,tmdb:r===other?106:101+i,popularity:60,trending:true,released:today,season:1,episode:1}));
+ assert.equal((await call(e,'sync/releases',{source:'series',fetched:now,entries},token)).status,200);
+ const pending=async()=>await(await call(e,'sync/pending?order=release',undefined,token)).json();
+ assert.deepEqual((await pending()).items.map(x=>x.id),[good.id]);
+ const payload={id:good.id,digest:good.digest,status:'matched',tmdb_id:101,releasePriority:true,meta:{poster:'/ok.jpg',genres:['Drama']}};
+ assert.equal((await(await call(e,'sync/metadata',{...payload,digest:'9'.repeat(64)},token)).json()).changed,0);
+ assert.equal((await(await call(e,'sync/metadata',{...payload,tmdb_id:900},token)).json()).changed,0);
+ assert.equal((await(await call(e,'sync/metadata',payload,token)).json()).changed,1);
+ assert.equal((await(await call(e,'sync/metadata',payload,token)).json()).changed,0);
+ assert.deepEqual((await(await call(e,'titles?kind=series&genre=Drama')).json()).items.map(x=>x.id),[good.id]);
+ assert.equal(e.DB.sql.prepare('SELECT status FROM titles WHERE id=?').get(conflict.id).status,'review');
+ assert.deepEqual((await pending()).items,[]);
 });

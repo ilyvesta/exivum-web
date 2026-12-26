@@ -9,12 +9,27 @@ const prefixes=[
  'mw linkz ','movies2 ','new new ','mature mm ','kichcha creations ',
  'movie collectionx ','jesseverse ','gd cs ','movie matrix ','cinema villa ','channel @','tg @','telegram @','@'
 ];
+// Explicit uploader handles corroborated by the source filenames on 26 Dec.
+// Stored names no longer contain the @ marker, so only review/unmatched movie
+// identities are hidden by these new indicators. Preserve verified exceptions.
+const observedMoviePrefixes=[
+ 'moviezzclub ', 'ml ', 'tm lmo ', 'cinematic world ', 'mc media ',
+ 'horror box ', 'rarefilms ', 'pm linkz ', 'tamildubbed ', 'dvdd world ',
+ 'moviez time ', 'sf links ', 'cinemaathattakam chanel ', 'a2z moviez ',
+ 'movies trigger ', 'mallu rockers ', 'bb movie ', 'sinhala movies ',
+ 'cinemabucket ', 'pm mallu ', 'acf movies '
+];
 export function suspiciousTitleSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  const title=`lower(trim(${alias}title))`,year=`${alias}year`;
  const like=s=>`${title} LIKE '${s}%'`;
  return `(${alias}override=0 AND (${[
    ...prefixes.map(like),
+   `(${alias}kind='movie' AND ${alias}status IN ('pending','review') AND (${[
+     ...observedMoviePrefixes.map(like),
+     `${title} GLOB '*[12][0-9][0-9][0-9]-bluray*'`,
+     `${title} LIKE '%[bdrip %'`
+   ].join(' OR ')}))`,
    ...['1080p','720p','2160p','480p',' x264',' x265'].map(s=>`${title} LIKE '%${s}%'`),
    `${title} GLOB '*s[0-9][0-9]e[0-9][0-9]*'`,
    `${title} GLOB '* season [0-9]* episode [0-9]*'`,

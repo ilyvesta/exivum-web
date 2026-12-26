@@ -94,7 +94,7 @@ def audit(kind):
 def main():
     # The Cloudflare Git deployment can start just after the workflow.
     for attempt in range(24):
-        if base.api('health').get('qualityGuardRevision', 0) >= 3:
+        if base.api('health').get('qualityGuardRevision', 0) >= 4:
             break
         time.sleep(15)
     else:
