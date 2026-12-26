@@ -142,6 +142,16 @@ test('briefing feed accepts only fresh verified local titles and date-confirmed 
  assert.equal((await(await call(e,'health')).json()).releaseFeed,true);
 });
 
+test('latest episode feed prioritizes currently trending titles on the same release day',async()=>{
+ const e=v2env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
+ const premiere={...v2series,id:'series:000000000061',title:'New Premiere',year:null},other={...v2series,id:'series:000000000062',title:'Established Show',year:2024};
+ assert.equal((await publish(e,'series',[premiere,other],[])).status,200);
+ const entries=[{id:premiere.id,title:premiere.title,year:null,tmdb:21,popularity:72,trending:true,released:today,season:1,episode:1},{id:other.id,title:other.title,year:other.year,tmdb:22,popularity:120,trending:false,released:today,season:2,episode:5}];
+ assert.equal((await call(e,'sync/releases',{source:'series',fetched:now,entries},token)).status,200);
+ const data=await(await call(e,'releases')).json();
+ assert.deepEqual(data.episodes.map(x=>x.id),[premiere.id,other.id]);
+});
+
 test('release enrichment queue is private, current, unique and pending only',async()=>{
  const e=env(),now=Math.floor(Date.now()/1000),today=new Date((now+3600)*1000).toISOString().slice(0,10);
  const m={...row,title:'Fresh Film',year:2026},s={...series,title:'Fresh Show',year:2026};

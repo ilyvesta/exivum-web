@@ -4,7 +4,8 @@ on:
     branches: [main]
     paths: ['.github/workflows/current-releases.yml']
   schedule:
-    - cron: "35 8,14,20 * * *"
+    # Follow the six bounded SeriesBot schedule refreshes; unchanged payloads are no-ops.
+    - cron: "35 3,7,12,15,19,23 * * *"
   workflow_dispatch:
 permissions:
   contents: read
