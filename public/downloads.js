@@ -13,7 +13,12 @@ export function filterFiles(files,state){
  rows=rows.slice().sort((a,b)=>state.sort==='small'?a[2]-b[2]:state.sort==='large'?b[2]-a[2]:state.sort==='name'?a[1].localeCompare(b[1]):qualityNum(b[3])-qualityNum(a[3])||a[2]-b[2]);return rows;
 }
 const external = (el, href, label, cls='button', name=null) => el('a',{class:cls,href,target:'_blank',rel:'noopener noreferrer','aria-label':name},label);
-const field = (el,label,input) => el('label',{class:'field'},el('span',{},label),input);
+let fieldCounter=0;
+const field = (el,label,input) => {
+ input.id='download-field-'+(++fieldCounter);
+ return el('div',{class:'field'},el('label',{for:input.id},label),input);
+};
+const displayDate=value=>{const d=new Date(value+'T00:00:00Z');return Number.isNaN(d.getTime())?'':new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(d)};
 const plural = (n,word) => n+' '+word+(n===1?'':'s');
 const choiceLabel = (s) => s===0?'Unnumbered episodes':s>=1900?String(s):'Season '+s;
 
@@ -62,7 +67,7 @@ export function seriesPanel(el,r,{includeAll=true}={}){
     !s.qualities?.length&&!s.pack&&!s.special?tg(s.season,'all','Download season'):null)));
  const latestPanel=latest&&ongoing&&latest.stamp>0?el('div',{class:'latest-panel'},
   el('div',{},seasons.length?el('p',{class:'muted'},'Latest episode'):null,el('h3',{},choiceLabel(latest.season)+' · Episode '+latest.episode),
-    (latest.qualities||[]).length||latest.date?el('p',{},[...(latest.qualities||[]).map(qualityLabel),latest.date?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(latest.date+'T00:00:00Z')):null].filter(Boolean).join(' · ')):null),
+    (latest.qualities||[]).length||latest.date?el('p',{},[...(latest.qualities||[]).map(qualityLabel),latest.date?displayDate(latest.date):null].filter(Boolean).join(' · ')):null),
   tg(latest.season,'e'+latest.episode,'Download','Download episode '+latest.episode+' via Telegram')):null;
  if(!seasons.length&&!latestPanel)return null;
  return el('section',{class:'section downloads',id:'downloads',tabindex:'-1'},

@@ -25,8 +25,16 @@ const pageFor = r => '/title/' + safeId(r.id);
 const tg = r => 'https://t.me/' + (r.kind === 'movie' ? 'EricRohmerBot?start=film_' : 'Exivum_Series_Bot?start=show_') + r.id.split(':')[1];
 const kindLabel = r => r.anime ? 'Anime' : r.kind === 'movie' ? 'Movie' : 'Series';
 const telegram = (href, label = 'Download', cls = 'button') => link(href, label, cls, {target: '_blank', rel: 'noopener noreferrer', 'aria-label': label === 'Download' ? 'Download via Telegram' : null});
-const dateText = date => /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z')) : '';
-const field = (label, node) => el('label', {class:'field'}, el('span', {}, label), node);
+const dateText = date => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return '';
+  const d = new Date(date + 'T00:00:00Z');
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'}).format(d);
+};
+let fieldCounter = 0;
+const field = (label, node) => {
+  node.id = 'field-' + (++fieldCounter);
+  return el('div', {class:'field'}, el('label', {for:node.id}, label), node);
+};
 const empty = (message, action) => el('div', {class:'empty'}, el('p', {}, message), action);
 const pageTitle = (title, action) => el('div', {class:'page-title'}, el('h1', {}, title), action);
 const moreLink = (href, title) => href ? link(href, 'View all', 'text-link', {'aria-label':'View all ' + title.toLowerCase()}) : null;
@@ -57,7 +65,7 @@ function card(r, {kind = 'all', released = false} = {}) {
     score ? score : null
   ].filter(Boolean);
   return el('a', {href:pageFor(r), class:'card'}, visual,
-    el('div', {class:'card-caption'}, el('h3', {}, r.title),
+    el('div', {class:'card-caption'}, el('h3', {title:r.title}, r.title),
       meta.length ? el('p', {class:'card-meta'}, meta.join(' · ')) : null));
 }
 function cardGrid(rows, opts = {}) {
