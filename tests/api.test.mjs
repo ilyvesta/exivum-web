@@ -238,3 +238,28 @@ test('fresh release evidence can resolve reviewed identities without touching co
  assert.equal(e.DB.sql.prepare('SELECT status FROM titles WHERE id=?').get(conflict.id).status,'review');
  assert.deepEqual((await pending()).items,[]);
 });
+
+test('verified popular series queue is private, exact and cannot overwrite changed, protected, or resolved identities',async()=>{
+ const {verifiedSeries}=await import('../src/verified-series.mjs');
+ const e=v2env(),p=verifiedSeries.slice(0,5);
+ const rows=p.map((x,i)=>({...v2series,id:x.id,title:x.title,year:x.year,digest:String(i+1).repeat(64),hits:100-i}));
+ rows.sort((a,b)=>a.id.localeCompare(b.id));assert.equal((await publish(e,'series',rows,[])).status,200);
+ const [good,changed,locked,conflict,already]=p.map(x=>rows.find(r=>r.id===x.id));
+ for(const r of rows)e.DB.sql.prepare("UPDATE titles SET status='review' WHERE id=?").run(r.id);
+ e.DB.sql.prepare("UPDATE titles SET title='Changed name' WHERE id=?").run(changed.id);
+ e.DB.sql.prepare("UPDATE titles SET override=1 WHERE id=?").run(locked.id);
+ e.DB.sql.prepare("UPDATE titles SET tmdb_id=999999 WHERE id=?").run(conflict.id);
+ e.DB.sql.prepare("UPDATE titles SET status='matched' WHERE id=?").run(already.id);
+ assert.equal((await call(e,'sync/pending?order=verified-series')).status,401);
+ const queue=async()=>await(await call(e,'sync/pending?order=verified-series',undefined,token)).json();
+ const q=await queue();assert.equal(q.priority,'verified-series');assert.deepEqual(q.items.map(x=>x.id),[good.id]);
+ const body={id:good.id,digest:good.digest,status:'matched',tmdb_id:p[0].tmdb,verifiedSeriesPriority:true,meta:{poster:'/verified.jpg',genres:['Comedy']}};
+ assert.equal((await(await call(e,'sync/metadata',{...body,tmdb_id:999},token)).json()).changed,0);
+ assert.equal((await(await call(e,'sync/metadata',{...body,digest:'a'.repeat(64)},token)).json()).changed,0);
+ assert.equal((await call(e,'sync/metadata',{...body,releasePriority:true},token)).status,400);
+ assert.equal((await(await call(e,'sync/metadata',body,token)).json()).changed,1);
+ assert.equal((await(await call(e,'sync/metadata',body,token)).json()).changed,0);
+ assert.deepEqual((await queue()).items,[]);
+ assert.deepEqual((await(await call(e,'titles?kind=series&genre=Comedy')).json()).items.map(x=>x.id),[good.id]);
+ assert.equal(e.DB.sql.prepare('SELECT status FROM titles WHERE id=?').get(conflict.id).status,'review');
+});

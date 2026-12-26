@@ -36,3 +36,25 @@ class MetadataSeedTests(unittest.TestCase):
    self.assertEqual(result["release_conflicts"],1)
    self.assertEqual(result["release_written"],1)
    enrich.assert_called_once_with(good,seeds,release_id=4)
+
+ def test_verified_series_priority_respects_shared_limit_and_registry(self):
+  good={"id":"series:123456789abc","kind":"series","year":None,"title":"Proof Show","digest":"x","reviewTmdb":4,"proofMethod":"episode_titles"}
+  known={"id":"series:123456789abd","kind":"series","year":None,"title":"Known Show","digest":"y","reviewTmdb":5,"proofMethod":"pinned_registry"}
+  bad={"id":"series:123456789abe","kind":"series","year":None,"title":"Conflicting Show","digest":"z","reviewTmdb":5,"proofMethod":"episode_titles"}
+  seeds={known["id"]:{"title":known["title"],"year":None,"tmdb":5,"votes":1}}
+  def api(path,*args):
+   if path=="sync/pending?order=release":return {"priority":"release","items":[]}
+   if path=="sync/pending?order=verified-series":return {"priority":"verified-series","items":[bad,good,known]}
+   return {"items":[]}
+  with patch.object(m,"read_seeds",return_value=seeds),patch.object(m.base,"api",side_effect=api),patch.object(m,"enrich_one",return_value=(True,True)) as enrich:
+   result=m.enrich_priority(10)
+   self.assertEqual(result["attempted"],2)
+   self.assertEqual(result["verified_series_conflicts"],1)
+   self.assertEqual(result["verified_series_written"],2)
+   self.assertEqual([c.kwargs["review_id"] for c in enrich.call_args_list],[4,5])
+ def test_verified_series_payload_is_guarded(self):
+  row={"id":"series:123456789abc","kind":"series","year":None,"title":"Proof Show","digest":"x"}
+  with patch.object(m.base,"get_metadata",return_value={"status":"matched","tmdb_id":4}),patch.object(m.base,"api",return_value={"changed":1}) as api,patch.object(m.time,"sleep"):
+   self.assertEqual(m.enrich_one(row,{},review_id=4),(True,True))
+   self.assertTrue(api.call_args.args[1]["verifiedSeriesPriority"])
+   self.assertNotIn("releasePriority",api.call_args.args[1])

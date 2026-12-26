@@ -15,6 +15,10 @@ CANDIDATES = Path(__file__).with_name("series_review_candidates.json")
 MAX_TITLES = 50
 MAX_PAGES = 3
 MAX_PROVIDERS = 4
+# Explicitly observed F-D-labelled Attack on Titan files carry original
+# episode titles before an official arc subtitle. No generic uploader strip.
+AOT_ID = 'series:58054c1895c0'
+FRIENDS_ID = 'series:3d9209c4598b'
 VIDEO = {"mkv", "mp4", "avi", "mov", "m4v", "webm", "ts", "wmv", "flv", "mpg", "mpeg"}
 MARKER = re.compile(r"(?i)(?<![A-Za-z0-9])S(\d{1,2})E(\d{1,4})(?![A-Za-z0-9])")
 MULTI = re.compile(r"(?i)^\s*(?:[-+&]\s*E?\d|E\d|part\b|special\b|OVA\b)")
@@ -34,8 +38,11 @@ def episode_evidence(row, f):
     marks=list(MARKER.finditer(stem))
     if len(marks)!=1:return None
     m=marks[0];season,episode=map(int,m.groups())
-    if season not in (1,2) or not 1<=episode<=12 or f.get("season")!=season or f["episodes"]!=[episode]:return None
-    prefix=stem[:m.start()].strip(" ._-–—[]()")
+    if season not in (1,2) or not 1<=episode<=(25 if row['id']==AOT_ID else 12) or f.get("season")!=season or f["episodes"]!=[episode]:return None
+    prefix=stem[:m.start()]
+    if row["id"]==AOT_ID:
+        prefix=re.sub(r"(?i)^\s*(?:\[F-D\]|F_D)[ ._-]+","",prefix,count=1)
+    prefix=prefix.strip(" ._-–—[]()")
     explicit_year=None
     if base.norm(prefix)!=base.norm(row["title"]):
         year_match=re.search(r"(?<!\d)[ ._(-]((?:19|20)\d{2})[)]?$",prefix)
@@ -44,6 +51,8 @@ def episode_evidence(row, f):
         if row["year"] is not None and row["year"]!=explicit_year:return None
     suffix=stem[m.end():]
     if MULTI.match(suffix):return None
+    # Observed F-D filenames glue Dual to a resolution, e.g. 480PDual.
+    if row['id']==AOT_ID:suffix=re.sub(r'(?i)(\d{3,4}p)(?=dual(?:\b|_))',r'\1 ',suffix)
     m=TECH.search(suffix)
     ep=suffix[:m.start()] if m else suffix
     ep=ep.strip(" ._-–—[]()")
@@ -62,6 +71,10 @@ def candidate_search(row, tmdb):
         # An explicit source year is reliable, but still require full exact
         # results and corroborating episodes rather than a fuzzy first result.
         if row["year"] is not None:params["first_air_date_year"]=row["year"]
+        # A manually targeted provider-year search for Friends (1994) is
+        # permitted only with much stronger episode proof below. The source
+        # year stays null; no unproven catalogue identity rewrite.
+        if row['id']==FRIENDS_ID:params['first_air_date_year']=1994
         data=tmdb("search/tv",**params)
         pages=data.get("total_pages")
         if type(pages) is not int or pages>MAX_PAGES or not isinstance(data.get("results"),list):return None
@@ -70,6 +83,7 @@ def candidate_search(row, tmdb):
             day=result.get("first_air_date")
             if base.norm(row["title"]) not in names or result.get("adult") or not isinstance(day,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day):continue
             if row["year"] is not None and int(day[:4])!=row["year"]:continue
+            if row['id']==FRIENDS_ID and int(day[:4])!=1994:continue
             mid=result.get("id")
             if type(mid) is not int or mid<=0:return None
             if mid in found and found[mid]!=day:return None
@@ -77,7 +91,7 @@ def candidate_search(row, tmdb):
         if page>=pages:return found if len(found)<=MAX_PROVIDERS else None
     return None
 
-def provider_evidence(hits,mid,day,tmdb):
+def provider_evidence(hits,mid,day,tmdb,arc_titles=False):
     info=tmdb("tv/"+str(mid),language="en-US")
     if info.get("id")!=mid or info.get("first_air_date")!=day or not isinstance(info.get("seasons"),list):return None
     seasons={s.get("season_number") for s in info["seasons"] if isinstance(s,dict)}
@@ -85,9 +99,16 @@ def provider_evidence(hits,mid,day,tmdb):
     for sn in sorted({h[0] for h in hits}&seasons):
         data=tmdb(f"tv/{mid}/season/{sn}",language="en-US")
         if data.get("season_number")!=sn or not isinstance(data.get("episodes"),list):return None
-        eps={x.get("episode_number"):base.norm(x.get("name")) for x in data["episodes"] if isinstance(x,dict)}
+        eps={}
+        for x in data["episodes"]:
+            if not isinstance(x,dict) or not isinstance(x.get("name"),str):continue
+            name=x["name"];names={base.norm(name)}
+            if arc_titles and ":" in name:
+                first=name.split(":",1)[0].strip()
+                if len(first.split())>=2 and len(base.norm(first))>=9:names.add(base.norm(first))
+            eps[x.get("episode_number")]=names
         for s,e,title,y in hits:
-            if s==sn and (y is None or y==int(day[:4])) and eps.get(e)==title:matches.add((s,e,title))
+            if s==sn and (y is None or y==int(day[:4])) and title in eps.get(e,()):matches.add((s,e,title))
     return matches
 
 def decide(row,hits,tmdb,known):
@@ -96,13 +117,17 @@ def decide(row,hits,tmdb,known):
     if not candidates:return None,"provider_search_hold"
     results={}
     for mid,day in candidates.items():
-        matched=provider_evidence(hits,mid,day,tmdb)
+        matched=provider_evidence(hits,mid,day,tmdb,arc_titles=row['id']==AOT_ID)
         if matched is None:return None,"provider_evidence_hold"
         results[mid]=matched
     positives=[mid for mid,matched in results.items() if matched]
     if len(positives)!=1:return None,"ambiguous_or_no_episode_match"
     mid=positives[0];matches=results[mid]
-    if len({(s,e) for s,e,_ in matches})<2 or len({t for _,_,t in matches})<2:return None,"insufficient_provider_matches"
+    # A shortened official arc name or a manually narrowed candidate search
+    # requires substantially more independent episode-title corroboration.
+    minimum=6 if row['id']==FRIENDS_ID else 4 if row['id']==AOT_ID else 2
+    if len({(s,e) for s,e,_ in matches})<minimum or len({t for _,_,t in matches})<minimum:return None,"insufficient_provider_matches"
+    if row['id']==FRIENDS_ID and len({sn for sn,_,_ in matches})<2:return None,"insufficient_provider_matches"
     # An explicit conflicting title-year in sampled files prevents a binding.
     if any(y is not None and y!=int(candidates[mid][:4]) for _,_,_,y in hits):return None,"conflicting_filename_year"
     if mid in known and known[mid]!=row["id"]:return None,"registry_conflict"
@@ -131,8 +156,8 @@ def source_evidence(parts,row):
         for season in (1,2):
             # Uses the existing (sid, season, episodes) index. Bound each read
             # to early episodes and avoid loading thousands of video variants.
-            query={"sid":sid,"season":season,"episodes":{"$in":list(range(1,13))},"kind":"episode"}
-            for f in db.series_files.find(query,fields,max_time_ms=15000).sort("episodes",1).limit(160):
+            query={"sid":sid,"season":season,"episodes":{"$in":list(range(1,26 if sid==AOT_ID.split(":")[1] else 13))},"kind":"episode"}
+            for f in db.series_files.find(query,fields,max_time_ms=15000).sort("episodes",1).limit(300 if sid==AOT_ID.split(":")[1] else 160):
                 e=episode_evidence(row,f)
                 if e:hits.add(e)
     return hits,None

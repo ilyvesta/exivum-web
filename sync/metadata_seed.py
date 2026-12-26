@@ -42,15 +42,15 @@ def verified_id(row,seeds):
         return r["tmdb"]
     return None
 
-def enrich_one(row,seeds,release_id=None):
-    mid=release_id if release_id is not None else verified_id(row,seeds)
+def enrich_one(row,seeds,release_id=None,review_id=None):
+    mid=review_id if review_id is not None else release_id if release_id is not None else verified_id(row,seeds)
     if mid is None:
         params={"query":row["title"],"include_adult":"false","language":"en-US"}
         if row["year"]:params["year" if row["kind"]=="movie" else "first_air_date_year"]=row["year"]
         result=base.tmdb("search/"+("movie" if row["kind"]=="movie" else "tv"),**params)
         mid=base.exact_match(row,result.get("results",[])) if result.get("total_pages",1)<=1 else None
     meta=base.get_metadata(row["kind"],mid) if mid else {"status":"review"}
-    result=base.api("sync/metadata",dict(meta,id=row["id"],digest=row["digest"],**({"releasePriority":True} if release_id is not None else {})))
+    result=base.api("sync/metadata",dict(meta,id=row["id"],digest=row["digest"],**({"releasePriority":True} if release_id is not None else {"verifiedSeriesPriority":True} if review_id is not None else {})))
     time.sleep(.25)
     return bool(result.get("changed")),bool(mid)
 
@@ -85,6 +85,24 @@ def enrich_priority(limit,directory=None):
             changed,matched=enrich_one(row,seeds,release_id=mid)
             counts["attempted"]+=1;counts["written"]+=changed;counts["matched"]+=matched and changed
             counts["release_attempted"]+=1;counts["release_written"]+=changed
+    # Independently verified popular catalogue IDs get part of the existing
+    # enrichment allowance; not an additional job or higher D1 write ceiling.
+    # Require the pinned series registry to be available for conflict checks.
+    proof=base.api("sync/pending?order=verified-series")
+    known_series={r["tmdb"]:i for i,r in seeds.items() if i.startswith("series:")}
+    if proof.get("priority")=="verified-series" and known_series:
+        cap=min(12,max(1,limit//5),limit-counts["attempted"])
+        for row in proof.get("items",[]):
+            if counts["verified_series_attempted"]>=cap or counts["attempted"]>=limit:break
+            ident=row["id"];mid=row.get("reviewTmdb");method=row.get("proofMethod")
+            if ident in seen or not ident.startswith("series:") or type(mid) is not int or mid<=0 or method not in ("episode_titles","pinned_registry"):continue
+            seen.add(ident)
+            if (known_series.get(mid,ident)!=ident or (ident in seeds and verified_id(row,seeds)!=mid)
+                    or (method=="pinned_registry" and verified_id(row,seeds)!=mid)):
+                counts["verified_series_conflicts"]+=1;continue
+            changed,matched=enrich_one(row,seeds,review_id=mid)
+            counts["attempted"]+=1;counts["written"]+=changed;counts["matched"]+=matched and changed
+            counts["verified_series_attempted"]+=1;counts["verified_series_written"]+=changed
     # Seed pass bounded to 100 source queries per run; matched/review rows are excluded server-side.
     seed_cap=max(1,limit//2)
     for start in range(0,min(len(ordered),6000),60):

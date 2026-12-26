@@ -38,4 +38,29 @@ class ProofTest(unittest.TestCase):
   self.assertEqual(v.decide(ROW,hits|{(1,3,"othername",2020)},provider(),{})[1],"conflicting_filename_year")
  def test_incomplete_provider_search_holds(self):
   self.assertIsNone(v.candidate_search(ROW,lambda *a,**k:{"total_pages":4,"results":[]}))
+
+ def test_explicit_aot_uploader_and_arc_title_requires_four_slots(self):
+  row={"id":v.AOT_ID,"title":"Attack on Titan","year":None}
+  h=v.episode_evidence(row,f("F_D_Attack_on_Titan_S01E01_A_Small_Blade_480PDual_Audio.mkv"))
+  self.assertEqual(h,(1,1,"asmallblade",None))
+  self.assertIsNone(v.episode_evidence(row,f("Unknown_Attack_on_Titan_S01E01_A_Small_Blade_480PDual.mkv")))
+  def lookup(path,**params):
+   if path=="search/tv":return {"total_pages":1,"results":[{"id":1,"name":"Attack on Titan","first_air_date":"2013-04-07"}]}
+   if path=="tv/1":return {"id":1,"first_air_date":"2013-04-07","seasons":[{"season_number":1}]}
+   return {"season_number":1,"episodes":[{"episode_number":i+1,"name":name+": Arc Subtitle"} for i,name in enumerate(["A Small Blade","First Battle","Erwin Smith","Special Ops Squad"])]}
+  hits={(1,i+1,name,None) for i,name in enumerate(["asmallblade","firstbattle","erwinsmith","specialopssquad"])}
+  self.assertEqual(v.decide(row,hits,lookup,{})[1],"verified")
+  self.assertEqual(v.decide(row,set(list(hits)[:3]),lookup,{})[1],"insufficient_provider_matches")
+ def test_friends_year_hint_requires_two_seasons(self):
+  row={"id":v.FRIENDS_ID,"title":"Friends","year":None}
+  def lookup(path,**params):
+   if path=="search/tv":
+    self.assertEqual(params["first_air_date_year"],1994)
+    return {"total_pages":1,"results":[{"id":1,"name":"Friends","first_air_date":"1994-09-22"}]}
+   if path=="tv/1":return {"id":1,"first_air_date":"1994-09-22","seasons":[{"season_number":1},{"season_number":2}]}
+   sn=int(path.rsplit("/",1)[1])
+   return {"season_number":sn,"episodes":[{"episode_number":i,"name":f"Unique title {sn} {i}"} for i in range(1,7)]}
+  hits={(s,e,f"uniquetitle{s}{e}",None) for s in (1,2) for e in (1,2,3)}
+  self.assertEqual(v.decide(row,hits,lookup,{})[1],"verified")
+  self.assertEqual(v.decide(row,{(1,e,f"uniquetitle1{e}",None) for e in range(1,7)},lookup,{})[1],"insufficient_provider_matches")
 if __name__=="__main__":unittest.main()
