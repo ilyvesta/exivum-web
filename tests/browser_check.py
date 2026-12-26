@@ -36,6 +36,7 @@ with sync_playwright() as p:
 
         page.goto(URL+'/title/movie%3Aabcdef1234')
         expect(page.get_by_role('heading',name='Downloads',exact=True)).to_be_visible()
+        assert page.locator('.detail-actions').evaluate('(a)=>!!(a.compareDocumentPosition(document.querySelector(".details-text")) & Node.DOCUMENT_POSITION_FOLLOWING)'), 'primary actions must precede synopsis'
         expect(page.locator('.release')).to_have_count(3)
         page.get_by_label('Quality',exact=True).select_option('720p')
         expect(page.locator('.release')).to_have_count(2)

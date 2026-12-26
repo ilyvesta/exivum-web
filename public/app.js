@@ -212,11 +212,11 @@ async function detail(id) {
   const meta=[kindLabel(r),r.year,m.runtime?m.runtime+' min':null,rating(r)?rating(r)+' TMDB':null].filter(Boolean);
   const info=el('div',{class:'detail-info'},el('h1',{},r.title),el('p',{class:'meta-line'},meta.join(' · ')),
     m.genres?.length?el('p',{class:'genre-line'},m.genres.join(' · ')):null,
-    m.overview?el('p',{class:'details-text'},m.overview):null,
-    m.director?el('p',{class:'director'},el('strong',{},'Director'), ' '+m.director):null,
     el('div',{class:'detail-actions'},download,listButton(r),
       m.trailer?link('https://www.youtube.com/watch?v='+m.trailer,'Trailer ↗','button secondary',{target:'_blank',rel:'noopener noreferrer'}):null),
-    !hasChoices?el('p',{class:'handoff-note'},'Opens in Telegram.'):null);
+    !hasChoices?el('p',{class:'handoff-note'},'Opens in Telegram.'):null,
+    m.overview?el('p',{class:'details-text'},m.overview):null,
+    m.director?el('p',{class:'director'},el('strong',{},'Director'), ' '+m.director):null);
   const hero=el('section',{class:'detail-hero'},src?el('img',{src,class:'detail-backdrop',alt:''}):null,el('div',{class:'detail-inner'},poster(r),info));
   let panel = hasChoices ? r.kind==='movie'?moviePanel(el,movieData,tg(r)):seriesPanel(el,r) : null;
   // A latest episode remains accessible even if the season summary is incomplete.
@@ -279,7 +279,7 @@ async function render({focus=false}={}) {
       if(focus&&document.activeElement!==document.querySelector('#site-search'))root.focus({preventScroll:true});
     }
   }catch(e){
-    if(current===generation)root.replaceChildren(pageTitle('Something went wrong'),empty(e.message,el('button',{class:'button secondary',onclick:()=>render({focus:true})},'Try again')));
+    if(current===generation)root.replaceChildren(pageTitle(e.message),el('div',{class:'empty'},el('button',{class:'button secondary',onclick:()=>render({focus:true})},'Try again')));
   }finally{if(current===generation)root.setAttribute('aria-busy','false')}
 }
 function go(url){dismissSuggestions();history.pushState({},'',url);scrollTo(0,0);render({focus:true})}
