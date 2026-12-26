@@ -14,19 +14,22 @@
   <a class="skip-link" href="#app">Skip to content</a>
   <header class="top">
     <a class="brand" href="/" aria-label="Exivum home"><span class="logo"><img src="/logo.jpg" alt=""></span></a>
-    <nav aria-label="Main navigation">
-      <a href="/">Home</a>
-      <a href="/browse/movie?sort=popular">Movies</a>
-      <a href="/browse/series?sort=popular">Series</a>
-      <a href="/browse/anime?sort=popular">Anime</a>
-      <a href="/awards/best-picture">Awards</a>
-      <a href="/my-list">My List</a>
-    </nav>
     <form id="search" role="search">
       <label class="sr" for="site-search">Search films and series</label>
       <input id="site-search" name="q" type="search" maxlength="120" placeholder="Search films, series…" autocomplete="off">
       <button type="submit" aria-label="Search"><span class="search-icon" aria-hidden="true"></span></button>
     </form>
+    <div class="nav-menu">
+      <button type="button" id="menu-toggle" aria-label="Menu" aria-expanded="false" aria-controls="main-navigation"><span class="menu-icon" aria-hidden="true"></span></button>
+      <nav id="main-navigation" aria-label="Main navigation" hidden>
+        <a href="/">Home</a>
+        <a href="/browse/movie?sort=popular">Movies</a>
+        <a href="/browse/series?sort=popular">Series</a>
+        <a href="/browse/anime?sort=popular">Anime</a>
+        <a href="/awards/best-picture">Awards</a>
+        <a href="/my-list">My List</a>
+      </nav>
+    </div>
   </header>
   <main id="app" tabindex="-1" aria-busy="true"><div class="loading" role="status">Loading…</div></main>
   <footer>

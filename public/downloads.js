@@ -7,6 +7,17 @@ export const formatSize=n=>!n?'Unknown size':n>=1e9?(n/1e9).toFixed(2)+' GB':(n/
 const subtitleExt=new Set(['srt','ass','ssa','vtt','sub','idx']);
 const isSub=f=>subtitleExt.has(String(f[7]).toLowerCase());
 const subTagged=f=>isSub(f)||(f[9]||[]).some(t=>/^(esub|sub|subbed|subs)$/i.test(t));
+const languageNames = {eng:'English',fra:'French',fre:'French',spa:'Spanish',deu:'German',ger:'German',ita:'Italian',por:'Portuguese',jpn:'Japanese',kor:'Korean',hin:'Hindi',tam:'Tamil',tel:'Telugu',mal:'Malayalam',ara:'Arabic',rus:'Russian',zho:'Chinese',chi:'Chinese',yue:'Cantonese',cmn:'Mandarin',urd:'Urdu',ben:'Bengali',tur:'Turkish',per:'Persian',fas:'Persian',multi:'Multiple languages',dual:'Dual audio','multi audio':'Multiple languages','dual audio':'Dual audio'};
+const displayNames = new Intl.DisplayNames(['en'],{type:'language',fallback:'none'});
+export function fileMetadata(f){
+ const audio=[...new Set((f[8]||[]).map(value=>{
+   const raw=String(value).trim(),key=raw.toLowerCase();
+   if(languageNames[key])return languageNames[key];
+   if(key.length===2){try{return displayNames.of(key)||raw}catch{}}
+   return raw;
+ }).filter(Boolean))];
+ return {size:formatSize(f[2]),subtitle:isSub(f)?'Subtitle file':subTagged(f)?'Subtitles indicated':null,audio:audio.length&&!isSub(f)?audio.join(', '):null};
+}
 const tvHint=f=>/^x?264$|^h\.?264$|^avc$/i.test(f[4])&&!f[9]?.some(t=>/10.?bit|hdr|dolby/i.test(t));
 export function filterFiles(files,state){
  let rows=files.filter(f=>(state.q==='all'||f[3]===state.q)&&(!state.codec||f[4].toLowerCase()===state.codec)&&(!state.sub||subTagged(f))&&(!state.tv||tvHint(f))&&(!state.search||f[1].toLowerCase().includes(state.search.toLowerCase())));
@@ -43,9 +54,10 @@ export function moviePanel(el,data,bot){
   const filtered=filterFiles(files,state);
   count.textContent=filtered.length===files.length?plural(files.length,'version'):`${filtered.length} of ${plural(files.length,'version')}`;
   rows.replaceChildren(...filtered.slice(0,visible).map(f=>{
-   const attributes=[isSub(f)?'Subtitle':qualityLabel(f[3]),formatSize(f[2]),f[4],f[5],f[7]?.toUpperCase(),...(f[8]||[]),...(f[9]||[]),f[6]].filter(Boolean);
-   const label=Array.from(new Set(attributes)).join(' · ');
-   return el('article',{class:'release'},el('div',{class:'release-info'},el('h3',{},f[1]||'Unnamed file'),el('p',{},label)),external(el,filmLink(f[0])||bot,'Download','button','Download '+(f[1]||'file')+' via Telegram'));
+   const meta=fileMetadata(f);
+   return el('article',{class:'release'},el('div',{class:'release-info'},el('h3',{},f[1]||'Unnamed file'),
+    el('p',{class:'release-meta'},el('strong',{class:'release-size'},meta.size),meta.subtitle?el('span',{class:'release-sub'},meta.subtitle):null,meta.audio?el('span',{},'Audio: '+meta.audio):null)),
+    external(el,filmLink(f[0])||bot,'Download','button','Download '+(f[1]||'file')+' via Telegram'));
   }));
   if(!filtered.length)rows.append(el('div',{class:'empty'},el('p',{},'No matching versions.'),clear));
   more.hidden=filtered.length<=visible;
