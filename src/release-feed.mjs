@@ -51,7 +51,8 @@ export async function readFeed(db,now,fields,listRow){
  return result;
 }
 
-// Only fresh, unique briefing bindings for still-pending, unchanged identities.
+// Only fresh, unique briefing bindings for unchanged pending or reviewed identities.
+// A previously unresolved match may be retried only with this stronger evidence.
 // The authenticated queue is bounded to two snapshots and their exact IDs.
 export async function releasePending(db,now,columns){
  const snapshots=(await db.prepare('SELECT source,fetched,payload FROM release_snapshots WHERE fetched>=? AND fetched<=?').bind(now-MAX_AGE,now).all()).results;
@@ -66,7 +67,7 @@ export async function releasePending(db,now,columns){
   if(!feed?.entries.length)continue;
   const entries=feed.entries, mids=new Map();
   for(const e of entries)mids.set(e.tmdb,(mids.get(e.tmdb)||0)+1);
-  const rows=(await db.prepare(`SELECT ${columns},tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE count>0 AND status='pending' AND override=0 AND kind=? AND id IN (${entries.map(()=>'?').join(',')}) AND ${discoverableSQL()}`).bind(s.source,...entries.map(e=>e.id)).all()).results;
+  const rows=(await db.prepare(`SELECT ${columns},tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE count>0 AND status IN ('pending','review') AND override=0 AND kind=? AND id IN (${entries.map(()=>'?').join(',')}) AND ${discoverableSQL()}`).bind(s.source,...entries.map(e=>e.id)).all()).results;
   const by=new Map(rows.map(r=>[r.id,r]));
   const queue=entries.flatMap(e=>{
    const r=by.get(e.id);
