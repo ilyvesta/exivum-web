@@ -44,7 +44,7 @@ export async function readFeed(db,now,fields,listRow){
   // participate if its exact local title/year agrees with the bot snapshot.
   const verified=entries.flatMap(e=>{const r=by.get(e.id);return r&&r.title===e.title&&r.year===e.year&&(r.tmdb_id===null||r.tmdb_id===e.tmdb)?[{e,r}]:[]});
   const popular=verified.slice().sort((a,b)=>Number(b.e.trending)-Number(a.e.trending)||b.e.popularity-a.e.popularity||a.e.id.localeCompare(b.e.id)).slice(0,24).map(({r})=>listRow(r));
-  const recent=verified.filter(({e})=>e.released&&e.released<=day(now)&&e.released>=day(now-(s.source==='movie'?14:7)*86400)).sort((a,b)=>b.e.released.localeCompare(a.e.released)||b.e.popularity-a.e.popularity).slice(0,24).map(({e,r})=>({...listRow(r),releaseDate:e.released,...(s.source==='series'?{latest:{season:e.season,episode:e.episode,date:e.released}}:{})}));
+  const recent=verified.filter(({e})=>e.released&&e.released<=day(now)&&e.released>=day(now-(s.source==='movie'?14:7)*86400)).sort((a,b)=>b.e.released.localeCompare(a.e.released)||(s.source==='series'?Number(b.e.trending)-Number(a.e.trending):0)||b.e.popularity-a.e.popularity||a.e.id.localeCompare(b.e.id)).slice(0,24).map(({e,r})=>({...listRow(r),releaseDate:e.released,...(s.source==='series'?{latest:{season:e.season,episode:e.episode,date:e.released}}:{})}));
   if(s.source==='movie'){result.movies=recent;result.popularMovies=popular}
   else{result.episodes=recent;result.popularSeries=popular}
  }
