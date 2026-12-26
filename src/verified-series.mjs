@@ -1,5 +1,5 @@
 // Read-only proof 2026-12-26: exact catalogue IDs, title/year and provider ID.
- // Episode-title proof and pinned registry bindings were cross-checked against
+// Episode-title proof and pinned registry bindings were cross-checked against
 // both source clusters/registry and existing website TMDB assignments.
 // No title rewrite, merge, or implicit alias. Bounded, immutable candidates.
 import {discoverableSQL} from './catalogue-quality.mjs';
@@ -38,6 +38,15 @@ export const verifiedSeries = Object.freeze([
     "tmdb": 2288,
     "premiere_year": 2005,
     "episode_matches": 17,
+    "method": "episode_titles"
+  },
+  {
+    "id": "series:58054c1895c0",
+    "title": "Attack on Titan",
+    "year": null,
+    "tmdb": 1429,
+    "premiere_year": 2013,
+    "episode_matches": 6,
     "method": "episode_titles"
   },
   {
@@ -118,6 +127,15 @@ export const verifiedSeries = Object.freeze([
     "tmdb": 1433,
     "premiere_year": 2005,
     "episode_matches": 18,
+    "method": "episode_titles"
+  },
+  {
+    "id": "series:3d9209c4598b",
+    "title": "Friends",
+    "year": null,
+    "tmdb": 1668,
+    "premiere_year": 1994,
+    "episode_matches": 22,
     "method": "episode_titles"
   },
   {
