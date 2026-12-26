@@ -2,6 +2,8 @@ name: Exivum discovery verification
 on:
   push:
     branches: [cinephile-discovery-20261225, d1-read-efficiency-20261225]
+  pull_request:
+    paths: ['public/**', 'src/**', 'tests/**', 'migrations/**', 'movie-migrations/**', '.github/workflows/discovery-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,3 +18,26 @@ jobs:
       - run: npm install --ignore-scripts
       - run: npm test
       - run: node --check public/app.js && node --check public/suggestions.js && node --check public/downloads.js
+  responsive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Exercise responsive pages with synthetic local data
+        run: |
+          node tests/browser_fixture.mjs > /tmp/exivum-fixture.log 2>&1 &
+          fixture=$!
+          trap 'kill "$fixture" 2>/dev/null || true; cat /tmp/exivum-fixture.log' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8789/ > /dev/null; then break; fi
+            sleep 1
+          done
+          python tests/browser_check.py

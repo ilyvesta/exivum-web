@@ -27,7 +27,7 @@ export async function writeFeed(db,data){
  const old=await db.prepare('SELECT fetched,payload FROM release_snapshots WHERE source=?').bind(data.source).first();
  const payload=JSON.stringify(data.entries);
  if(old&&(+old.fetched>data.fetched||(+old.fetched===data.fetched&&old.payload===payload)))return {ok:true,changed:0,entries:data.entries.length};
- const reservation=await reserve(db,8);if(!reservation)return null;
+ const reservation=await reserve(db,8,{priority:true});if(!reservation)return null;
  const r=await db.prepare('INSERT INTO release_snapshots(source,fetched,payload) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload WHERE excluded.fetched>=release_snapshots.fetched AND (excluded.fetched<>release_snapshots.fetched OR excluded.payload<>release_snapshots.payload)').bind(data.source,data.fetched,payload).run();
  await settle(db,reservation,[r]);return {ok:true,changed:r.meta.changes||0,entries:data.entries.length};
 }

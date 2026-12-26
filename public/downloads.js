@@ -12,16 +12,64 @@ export function filterFiles(files,state){
  let rows=files.filter(f=>(state.q==='all'||f[3]===state.q)&&(!state.codec||f[4].toLowerCase()===state.codec)&&(!state.sub||subTagged(f))&&(!state.tv||tvHint(f))&&(!state.search||f[1].toLowerCase().includes(state.search.toLowerCase())));
  rows=rows.slice().sort((a,b)=>state.sort==='small'?a[2]-b[2]:state.sort==='large'?b[2]-a[2]:state.sort==='name'?a[1].localeCompare(b[1]):qualityNum(b[3])-qualityNum(a[3])||a[2]-b[2]);return rows;
 }
+const external = (el, href, label, cls='button', name=null) => el('a',{class:cls,href,target:'_blank',rel:'noopener noreferrer','aria-label':name},label);
+const field = (el,label,input) => el('label',{class:'field'},el('span',{},label),input);
+const plural = (n,word) => n+' '+word+(n===1?'':'s');
+const choiceLabel = (s) => s===0?'Unnumbered episodes':s>=1900?String(s):'Season '+s;
+
 export function moviePanel(el,data,bot){
- const files=data.files||[],state={q:'all',codec:'',sub:false,tv:false,search:'',sort:'quality'},rows=el('div',{class:'release-list'}),count=el('p',{class:'result-count','aria-live':'polite'}),more=el('button',{class:'button secondary'},'Show more'),qualityBar=el('div',{class:'chips'}),codecBar=el('div',{class:'chips'});let visible=30;
- const button=(label,active,fn)=>el('button',{class:'filter-chip'+(active?' active':''),'aria-pressed':String(active),onclick:fn},label);
- const draw=()=>{const filtered=filterFiles(files,state);count.textContent=`${filtered.length} of ${files.length} listed files`;rows.replaceChildren(...filtered.slice(0,visible).map(f=>el('article',{class:'release'},el('h3',{},f[1]||'Unnamed indexed file'),el('div',{class:'release-tags'},el('strong',{},isSub(f)?'Subtitle':qualityLabel(f[3])),el('span',{},formatSize(f[2])),...([f[7]?.toUpperCase(),...(f[8]||[]),...(f[9]||[])].filter(Boolean).map(t=>el('span',{class:'release-tag'},t)))),el('p',{},[f[5],f[4],f[6]].filter(Boolean).join(' · ')),el('a',{class:'button',href:filmLink(f[0])||bot,target:'_blank',rel:'noopener noreferrer'},'Download'))));if(!filtered.length)rows.append(el('p',{class:'empty'},'No releases match these filters.'));more.hidden=filtered.length<=visible;
- qualityBar.replaceChildren(...['all',...Array.from(new Set(files.map(f=>f[3]))).sort((a,b)=>qualityNum(a)-qualityNum(b))].map(q=>button(`${q==='all'?'All':qualityLabel(q)} (${q==='all'?files.length:files.filter(f=>f[3]===q).length})`,state.q===q,()=>{state.q=q;visible=30;draw()})));
- const codecs=Array.from(new Set(files.map(f=>f[4].toLowerCase()).filter(Boolean))).sort();codecBar.replaceChildren(...codecs.map(c=>button(c+' ('+files.filter(f=>f[4].toLowerCase()===c).length+')',state.codec===c,()=>{state.codec=state.codec===c?'':c;visible=30;draw()})),button('Subtitle / tagged',state.sub,()=>{state.sub=!state.sub;visible=30;draw()}),button('H.264 / AVC (TV candidate)',state.tv,()=>{state.tv=!state.tv;visible=30;draw()}));};
- more.addEventListener('click',()=>{visible+=30;draw()});const search=el('input',{type:'search',placeholder:'Search files','aria-label':'Search files',oninput:e=>{state.search=e.target.value;visible=30;draw()}});const sort=el('select',{'aria-label':'Sort files',onchange:e=>{state.sort=e.target.value;visible=30;draw()}},el('option',{value:'quality'},'Highest quality'),el('option',{value:'small'},'Smallest size'),el('option',{value:'large'},'Largest size'),el('option',{value:'name'},'Filename'));draw();
- return el('section',{class:'section downloads',id:'downloads'},el('h2',{},'Available downloads'),!data.ready?el('p',{class:'notice'},'Open Telegram to view available versions of this film.'):null,data.truncated?el('p',{class:'notice'},'Open Telegram to see all available versions.'):null,data.ready&&!files.length?el('p',{class:'notice'},'Open Telegram to check for available versions.'):null,files.length?el('div',{},el('p',{class:'eyebrow'},'Qualities'),qualityBar,el('p',{class:'eyebrow'},'Quick filters'),codecBar,el('p',{class:'hint'},'File availability can change. TV compatibility and embedded subtitles are not verified; filters use indexed release tags only.'),el('div',{class:'file-tools'},search,sort),count,rows,more):null,el('a',{class:data.ready?'button secondary':'button',href:bot,target:'_blank',rel:'noopener noreferrer'},data.ready?'All releases':'Download'));
+ const files=data.files||[],state={q:'all',codec:'',sub:false,tv:false,search:'',sort:'quality'};
+ const rows=el('div',{class:'release-list'}),count=el('p',{class:'result-count',role:'status'}),more=el('button',{class:'button secondary'},'Show more');
+ let visible=30;
+ const control=()=>{visible=30;draw()};
+ const select=(options,value,change)=>el('select',{onchange:e=>{change(e.target.value);control()}},options.map(([v,label])=>el('option',{value:v,selected:v===value?'':null},label)));
+ const quality=select([['all','All qualities'],...Array.from(new Set(files.map(f=>f[3]))).sort((a,b)=>qualityNum(b)-qualityNum(a)).map(q=>[q,qualityLabel(q)])],state.q,v=>state.q=v);
+ const codec=select([['','All codecs'],...Array.from(new Set(files.map(f=>f[4].toLowerCase()).filter(Boolean))).sort().map(c=>[c,c])],state.codec,v=>state.codec=v);
+ const sorting=select([['quality','Highest quality'],['small','Smallest size'],['large','Largest size'],['name','Filename']],state.sort,v=>state.sort=v);
+ const search=el('input',{type:'search',oninput:e=>{state.search=e.target.value;control()}});
+ const sub=el('input',{type:'checkbox',onchange:e=>{state.sub=e.target.checked;control()}});
+ const tv=el('input',{type:'checkbox',onchange:e=>{state.tv=e.target.checked;control()}});
+ const advanced=el('details',{class:'advanced-filters'},el('summary',{},'More filters'),
+  el('div',{class:'file-tools'},field(el,'Codec',codec),field(el,'Filename',search)),
+  el('div',{class:'check-row'},el('label',{},sub,'Subtitles or tagged'),el('label',{},tv,'H.264 / AVC')),
+  el('p',{class:'help-text'},'Subtitle tags and TV compatibility are not verified.'));
+ const clear=el('button',{type:'button',class:'text-link',onclick:()=>{Object.assign(state,{q:'all',codec:'',sub:false,tv:false,search:'',sort:'quality'});quality.value='all';codec.value='';sub.checked=false;tv.checked=false;search.value='';sorting.value='quality';control()}},'Clear filters');
+ function draw(){
+  const filtered=filterFiles(files,state);
+  count.textContent=filtered.length===files.length?plural(files.length,'version'):`${filtered.length} of ${plural(files.length,'version')}`;
+  rows.replaceChildren(...filtered.slice(0,visible).map(f=>{
+   const attributes=[isSub(f)?'Subtitle':qualityLabel(f[3]),formatSize(f[2]),f[4],f[5],f[7]?.toUpperCase(),...(f[8]||[]),...(f[9]||[]),f[6]].filter(Boolean);
+   const label=Array.from(new Set(attributes)).join(' · ');
+   return el('article',{class:'release'},el('div',{class:'release-info'},el('h3',{},f[1]||'Unnamed file'),el('p',{},label)),external(el,filmLink(f[0])||bot,'Download','button','Download '+(f[1]||'file')+' via Telegram'));
+  }));
+  if(!filtered.length)rows.append(el('div',{class:'empty'},el('p',{},'No matching versions.'),clear));
+  more.hidden=filtered.length<=visible;
+ }
+ more.addEventListener('click',()=>{visible+=30;draw()});draw();
+ return el('section',{class:'section downloads',id:'downloads',tabindex:'-1'},
+   el('div',{class:'section-head'},el('h2',{},'Downloads'),external(el,bot,data.truncated?'More versions on Telegram ↗':'All versions on Telegram ↗','text-link')),
+   el('div',{class:'file-tools'},field(el,'Quality',quality),field(el,'Sort by',sorting)),
+   advanced,count,rows,more);
 }
-export function seriesPanel(el,r){const d=r.details||{},seasons=d.v===2?d.seasons||[]:[],latest=d.latest,m=r.meta||{},ongoing=!['Ended','Canceled'].includes(m.status)&&(!!m.status||latest?.stamp>=Date.now()/1000-30*86400);const tg=(s,c,label)=>el('a',{class:'button',href:seriesLink(r,s,c),target:'_blank',rel:'noopener noreferrer'},label||'Download');
- const blocks=seasons.map((s,i)=>el('details',{class:'season',...(i===0?{open:''}:{})},el('summary',{},`${s.season===0?'Episodes / unnumbered':s.season>=1900?String(s.season):'Season '+s.season} · ${s.total} available episodes`),el('div',{class:'quality-list'},(s.qualities||[]).map(q=>el('div',{class:'quality-row'},el('div',{},el('strong',{},qualityLabel(q.q)),el('p',{},`${q.count} of ${s.total} available episodes`),el('div',{class:'coverage'},el('span',{style:`width:${s.total?100*q.count/s.total:0}%`}))),tg(s.season,q.q))),s.pack||s.special?el('div',{class:'quality-row'},el('p',{},[s.pack?`${s.pack} pack(s)`:null,s.special?`${s.special} special(s)`:null].filter(Boolean).join(' · ')),tg(s.season,'all','Download season')):null,!s.qualities?.length&&!s.pack&&!s.special?tg(s.season,'all','Download season'):null)));
- return el('section',{class:'section downloads',id:'downloads'},el('h2',{},'Available seasons'),latest&&ongoing&&latest.stamp>0?el('div',{class:'latest-panel'},el('p',{class:'eyebrow'},'Latest episode'),el('h3',{},latest.date||`Season ${latest.season} · Episode ${latest.episode}`),el('div',{class:'chips'},latest.qualities.map(q=>el('span',{class:'tag'},qualityLabel(q)))),tg(latest.season,'e'+latest.episode,'Download')):null,el('p',{class:'hint'},'Episode counts reflect available files, not the official season total. Other qualities may be offered when your preferred quality is unavailable.'),!r.seasonLinks?el('p',{class:'notice'},'Season-specific links are not enabled yet; Telegram will open the show so you can select your season.'):null,!seasons.length?el('p',{class:'notice'},'Open Telegram to view available seasons.'):null,d.truncated?el('p',{class:'notice'},'Partial summary. Check Telegram for complete availability.'):null,blocks,el('a',{class:'button secondary',href:'https://t.me/Exivum_Series_Bot?start=show_'+r.id.split(':')[1],target:'_blank',rel:'noopener noreferrer'},'All seasons'));
+export function seriesPanel(el,r,{includeAll=true}={}){
+ const d=r.details||{},seasons=d.v===2?d.seasons||[]:[],latest=d.latest,m=r.meta||{};
+ const ongoing=!['Ended','Canceled'].includes(m.status)&&(!!m.status||latest?.stamp>=Date.now()/1000-30*86400);
+ const tg=(s,c,label='Download',name=null)=>external(el,seriesLink(r,s,c),label,'button',name||label+' '+choiceLabel(s)+' via Telegram');
+ const blocks=seasons.map((s,i)=>el('details',{class:'season',...(i===0?{open:''}:{})},
+  el('summary',{},el('span',{},choiceLabel(s.season)),el('span',{class:'season-count'},plural(s.total,'episode'))),
+  el('div',{class:'quality-list'},(s.qualities||[]).map(q=>el('div',{class:'quality-row'},el('div',{},el('strong',{},qualityLabel(q.q)),el('p',{},plural(q.count,'episode'))),tg(s.season,q.q,'Download','Download '+choiceLabel(s.season)+' in '+qualityLabel(q.q)+' via Telegram'))),
+    s.pack||s.special?el('div',{class:'quality-row'},el('p',{},[s.pack?plural(s.pack,'pack'):null,s.special?plural(s.special,'special'):null].filter(Boolean).join(' · ')),tg(s.season,'all','Download season')):null,
+    !s.qualities?.length&&!s.pack&&!s.special?tg(s.season,'all','Download season'):null)));
+ const latestPanel=latest&&ongoing&&latest.stamp>0?el('div',{class:'latest-panel'},
+  el('div',{},seasons.length?el('p',{class:'muted'},'Latest episode'):null,el('h3',{},choiceLabel(latest.season)+' · Episode '+latest.episode),
+    (latest.qualities||[]).length||latest.date?el('p',{},[...(latest.qualities||[]).map(qualityLabel),latest.date?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(latest.date+'T00:00:00Z')):null].filter(Boolean).join(' · ')):null),
+  tg(latest.season,'e'+latest.episode,'Download','Download episode '+latest.episode+' via Telegram')):null;
+ if(!seasons.length&&!latestPanel)return null;
+ return el('section',{class:'section downloads',id:'downloads',tabindex:'-1'},
+   el('div',{class:'section-head'},el('h2',{},seasons.length?'Seasons':'Latest episode'),includeAll?external(el,'https://t.me/Exivum_Series_Bot?start=show_'+r.id.split(':')[1],'All seasons on Telegram ↗','text-link'):null),
+   latestPanel,
+   !r.seasonLinks?el('p',{class:'notice'},'Choose your season in Telegram.'):null,
+   d.truncated?el('p',{class:'notice'},'More episodes may be available in Telegram.'):null,
+   blocks,
+   seasons.length?el('details',{class:'help'},el('summary',{},'About episode counts'),el('p',{},'Counts show available episodes, not the official season total. Telegram may offer other qualities.')):null);
 }
