@@ -58,3 +58,21 @@ class MetadataSeedTests(unittest.TestCase):
    self.assertEqual(m.enrich_one(row,{},review_id=4),(True,True))
    self.assertTrue(api.call_args.args[1]["verifiedSeriesPriority"])
    self.assertNotIn("releasePriority",api.call_args.args[1])
+
+ def test_provider_candidate_is_not_identity_proof(self):
+  row={"id":"movie:123456789a","kind":"movie","title":"The Name","year":2020,"digest":"x"}
+  with patch.object(m.base,"tmdb",return_value={"results":[{"id":42,"title":"The Name","release_date":"2020-05-01"}]}),patch.object(m.base,"api") as api,patch.object(m.base,"get_metadata") as details:
+   self.assertEqual(m.enrich_one(row,{},expected_mid=41),(False,False))
+   details.assert_not_called()
+   api.assert_not_called()
+
+ def test_awards_have_independent_allowance_and_recent_is_capped(self):
+  award=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(1,26)]
+  recent=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(31,56)]
+  def api(path,*args):
+   if path=="sync/pending":return {"items":recent}
+   return {"items":[]}
+  with patch.object(m,"_award_rows",return_value=iter(award)),patch.object(m.base,"api",side_effect=api),patch.object(m,"enrich_one",return_value=(True,True)):
+   r=m.enrich_priority(100)
+   self.assertEqual(r["award_attempted"],20)
+   self.assertEqual(r["recent_attempted"],5)
