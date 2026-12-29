@@ -19,7 +19,7 @@ test('v2 exact movie file projection, durable checkpoint, replay and v1 protecti
 test('v2 rejects unsafe file identifiers and wrong associations',async()=>{const e=v2env();assert.equal((await publish(e,'movie',[row],[{...movie,files:[['bad&start=other']]}])).status,400);assert.equal((await publish(e,'movie',[row],[{...movie,id:'movie:aaaaaaaaaa'}])).status,400);assert.equal((await call(e,'sync/checkpoint?source=movie')).status,401)});
 test('v2 season summary only, latest and compatibility flag, ended status exclusion',async()=>{const e=v2env();await publish(e,'series',[v2series],[]);let d=await (await call(e,'title/'+series.id)).json();assert.equal(d.seasonLinks,false);assert.equal(d.details.seasons[0].total,4);assert.equal('episodes' in d.details.seasons[0],false);assert.equal((await (await call(e,'latest')).json()).items[0].latest.episode,4);e.SERIES_WEB_LINKS='yes';d=await (await call(e,'title/'+series.id)).json();assert.equal(d.seasonLinks,true);await call(e,'sync/metadata',{id:series.id,digest:v2series.digest,status:'matched',tmdb_id:5,meta:{status:'Ended',genres:['Drama']}},token);assert.equal((await (await call(e,'latest')).json()).items.length,0);assert.equal((await (await call(e,'titles?genre=Drama&kind=series')).json()).items.length,1)});
 test('metadata stale request must not erase genre mappings; rename clears automatic mapping',async()=>{const e=v2env();await publish(e,'movie',[row],[movie]);const meta={id:row.id,digest:row.digest,status:'matched',tmdb_id:1,meta:{genres:['Action','Drama']}};await call(e,'sync/metadata',meta,token);await call(e,'sync/metadata',{...meta,digest:'9'.repeat(64),meta:{genres:['Comedy']}},token);assert.equal((await (await call(e,'titles?genre=Action&q=Sample')).json()).items.length,1);assert.equal((await (await call(e,'titles?genre=Comedy')).json()).items.length,0);await publish(e,'movie',[{...row,title:'New Movie',digest:'8'.repeat(64)}],[movie],'','123456789a',true);assert.equal((await (await call(e,'titles?genre=Action')).json()).items.length,0)});
-test('quota stops mutation before either database changes',async()=>{const e=v2env(),day=new Date().toISOString().slice(0,10);e.DB.sql.prepare('INSERT INTO sync_budget VALUES(?,75000)').run(day);assert.equal((await publish(e,'movie',[row],[movie])).status,423);assert.equal(e.MOVIES.sql.prepare('SELECT COUNT(*) n FROM movie_files').get().n,0);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,0)});
+test('quota stops mutation before either database changes',async()=>{const e=v2env(),day=new Date().toISOString().slice(0,10);e.DB.sql.prepare('INSERT INTO sync_budget VALUES(?,95000)').run(day);assert.equal((await publish(e,'movie',[row],[movie])).status,423);assert.equal(e.MOVIES.sql.prepare('SELECT COUNT(*) n FROM movie_files').get().n,0);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,0)});
 test('reconciliation requires two sightings and 24 hours, removes movie blob',async()=>{const e=v2env();await publish(e,'movie',[row],[movie]);const read=async()=> (await (await call(e,'sync/reconcile?source=movie',undefined,token)).json());let c=await read();const post=async(c,missing)=>call(e,'sync/reconcile',{source:'movie',before:c.cursor,ids:c.ids,missing},token);await post(c,c.ids);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,1);c=await read();await post(c,[]);e.DB.sql.exec('UPDATE sync_missing SET first_seen=0');c=await read();const result=await (await post(c,c.ids)).json();assert.equal(result.deleted,1);assert.equal(e.MOVIES.sql.prepare('SELECT COUNT(*) n FROM movie_files').get().n,0)});
 
 test('compressed extended metadata restored only on detail',async()=>{const e=v2env();await publish(e,'movie',[row],[movie]);const cast=[{name:'Example Actor',character:'Hero',photo:'/person.jpg'}];const overview='A long description. '.repeat(30);const result=await call(e,'sync/metadata',{id:row.id,digest:row.digest,status:'matched',tmdb_id:1,meta:{overview,cast,genres:['Drama']}},token);assert.equal(result.status,200);const stored=JSON.parse(e.DB.sql.prepare('SELECT meta FROM titles WHERE id=?').get(row.id).meta);assert.ok(stored.extra);assert.equal(stored.cast,undefined);const detail=await (await call(e,'title/'+row.id)).json();assert.equal(detail.meta.overview,overview.trim());assert.deepEqual(detail.meta.cast,cast);assert.equal(detail.meta.extra,undefined);const list=await (await call(e,'titles')).json();assert.equal(list.items[0].meta.cast,undefined)});
@@ -49,7 +49,7 @@ test('title-only validation, quota, and checkpoint protection',async()=>{
  assert.equal((await post('movie',[row],[movie])).status,400);
  assert.equal((await post('movie',[row],[],{before:'0000000000'})).status,409);
  assert.equal((await post('movie',[row],[],{titleOnly:'yes'})).status,400);
- const day=new Date().toISOString().slice(0,10);e.DB.sql.prepare('INSERT INTO sync_budget VALUES(?,75000)').run(day);
+ const day=new Date().toISOString().slice(0,10);e.DB.sql.prepare('INSERT INTO sync_budget VALUES(?,95000)').run(day);
  assert.equal((await post('movie',[row])).status,423);assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM titles').get().n,0);
 });
 test('title-only bounded pages of 40 can move the existing movie checkpoint',async()=>{
@@ -268,7 +268,7 @@ test('private budget check and stale or repeated metadata never use additional b
  const e=v2env();await publish(e,'movie',[row],[movie]);
  const read=async()=>{const r=await call(e,'sync/budget',undefined,token);assert.equal(r.status,200);return r.json()};
  assert.equal((await call(e,'sync/budget')).status,401);
- const initial=await read();assert.equal(initial.dailyCeiling,75000);assert.equal(initial.bulkRemaining,Math.max(0,initial.bulkCeiling-initial.used));assert.deepEqual(await read(),initial);
+ const initial=await read();assert.equal(initial.dailyCeiling,95000);assert.equal(initial.bulkRemaining,Math.max(0,initial.bulkCeiling-initial.used));assert.deepEqual(await read(),initial);
  const m={id:row.id,digest:row.digest,status:'matched',tmdb_id:246,meta:{genres:['Drama']}};
  assert.equal((await(await call(e,'sync/metadata',{...m,digest:'9'.repeat(64)},token)).json()).changed,0);
  assert.deepEqual(await read(),initial);
@@ -295,4 +295,16 @@ test('provider discovery is read only, exact title/year, unique and authenticate
  const list=await(await call(e,'sync/priority-candidates',{entries},token)).json();
  assert.deepEqual(list.items.map(r=>[r.id,r.expectedTmdb]),[[good.id,41]]);
  assert.equal(e.DB.sql.prepare("SELECT count(*) n FROM titles WHERE status='matched'").get().n,0);
+});
+
+
+test('award import identity check is authenticated and read-only',async()=>{
+ const e=v2env();await publish(e,'movie',[row],[movie]);
+ await call(e,'sync/metadata',{id:row.id,digest:row.digest,status:'matched',tmdb_id:238},token);
+ const before=e.DB.sql.prepare('SELECT * FROM sync_budget').all();
+ const entries=[{id:row.id,tmdb:999},{id:'movie:9999999999',tmdb:238}];
+ assert.equal((await call(e,'sync/award-import-state',{entries})).status,401);
+ assert.deepEqual(await(await call(e,'sync/award-import-state',{entries},token)).json(),{existingIds:[row.id],existingTmdb:[238]});
+ assert.deepEqual(e.DB.sql.prepare('SELECT * FROM sync_budget').all(),before);
+ assert.equal((await call(e,'sync/award-import-state',{entries:[{id:'bad',tmdb:238}]},token)).status,400);
 });

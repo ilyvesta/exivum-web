@@ -53,6 +53,7 @@ def enrich_one(row,seeds,release_id=None,review_id=None,expected_mid=None):
     if expected_mid is not None and mid!=expected_mid:return False,False
     meta=base.get_metadata(row["kind"],mid) if mid else {"status":"review"}
     result=base.api("sync/metadata",dict(meta,id=row["id"],digest=row["digest"],**({"releasePriority":True} if release_id is not None else {"verifiedSeriesPriority":True} if review_id is not None else {})))
+    if result.get("accounting") is not None:print("METADATA_ACCOUNTING",json.dumps(result["accounting"],sort_keys=True),flush=True)
     time.sleep(.25)
     return bool(result.get("changed")),bool(mid)
 
@@ -136,7 +137,7 @@ def enrich_priority(limit,directory=None):
                 seen.add(ident);counts["verified_series_conflicts"]+=1;continue
             attempt(row,"verified_series",review_id=mid)
     # Protect award winners and historically prominent titles from the recent-upload queue.
-    if counts["attempted"]<limit:process(_award_rows(),"award",cap(20))
+    if counts["attempted"]<limit:process(_award_rows(),"award",cap(50))
     if counts["attempted"]<limit and base.api("health").get("prominenceRanking"):
         for row in _provider_rows():
             if counts["provider_attempted"]>=cap(15) or counts["attempted"]>=limit:break
@@ -164,3 +165,4 @@ def enrich_priority(limit,directory=None):
         if counts["attempted"]==before:break
     print("Metadata priority run:",dict(counts),"verified registry entries:",len(seeds),flush=True)
     return dict(counts)
+

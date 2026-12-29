@@ -67,12 +67,13 @@ class MetadataSeedTests(unittest.TestCase):
    api.assert_not_called()
 
  def test_awards_have_independent_allowance_and_recent_is_capped(self):
-  award=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(1,26)]
-  recent=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(31,56)]
+  award=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(1,56)]
+  recent=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(61,86)]
   def api(path,*args):
    if path=="sync/pending":return {"items":recent}
    return {"items":[]}
   with patch.object(m,"_award_rows",return_value=iter(award)),patch.object(m.base,"api",side_effect=api),patch.object(m,"enrich_one",return_value=(True,True)):
    r=m.enrich_priority(100)
-   self.assertEqual(r["award_attempted"],20)
+   self.assertEqual(r["award_attempted"],50)
    self.assertEqual(r["recent_attempted"],5)
+
