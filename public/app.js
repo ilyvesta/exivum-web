@@ -208,8 +208,8 @@ async function home() {
   const seriesRail=distinct(popularSeries.filter(r=>!r.anime)).slice(0,18); seriesRail.forEach(r=>seen.add(r.id));
   const animeRail=distinct(mergeRanked(popularSeries.filter(r=>r.anime),anime.items)).slice(0,18); animeRail.forEach(r=>seen.add(r.id));
   const newItems=distinct(recent.items.filter(r=>r.status==='matched'&&r.meta?.poster)).slice(0,18);
-  const awards = el('section',{class:'section'},el('h2',{},'Awards'),el('div',{class:'award-links'},
-    link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link')));
+  const awards = el('section',{class:'section'},el('div',{class:'section-head'},el('h2',{},'Explore cinema'),moreLink('/discover','collections')),el('div',{class:'award-links'},
+    link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link'),link('/discover/french-new-wave','French New Wave','award-link'),link('/discover/sight-and-sound','Sight & Sound Top 100','award-link')));
   const surprise=el('button',{class:'button secondary',disabled:pool.length?null:'',onclick:()=>{if(pool.length)go(pageFor(pool[Math.floor(Math.random()*pool.length)]))}},'Surprise me');
   const discovery=el('section',{class:'section discovery'},el('div',{class:'section-head'},el('h2',{},'Explore by decade'),surprise),
     el('div',{class:'decade-grid'},[2020,2010,2000,1990,1980,1970,1960,1950].map(n=>link('/browse/all?decade='+n,n+'s','filter-chip'))),
@@ -294,6 +294,32 @@ async function awardsPage(url) {
     d.catalogueAvailable===false?el('p',{class:'notice',role:'status'},'Film links are temporarily unavailable. Award history is still available.'):null,
     el('p',{class:'sr'},d.description),el('div',{class:'award-list'},cards),pager(page,d.more,target)];
 }
+async function discoverPage(url) {
+  const collection=url.pathname.split('/')[2];
+  if(!collection){
+    const d=await api('collections');
+    const cards=d.items.map(c=>el('a',{href:'/discover/'+c.id,class:'collection-tile'},
+      c.covers.length?el('div',{class:'collection-art','aria-hidden':'true'},c.covers.map(r=>poster(r))):null,
+      el('div',{class:'collection-copy'},el('h2',{},c.title),el('p',{class:'collection-period'},c.period+' · '+c.count+' films'),el('p',{},c.description))));
+    return [pageTitle('Discover'),el('section',{class:'collection-grid','aria-label':'Cinema collections'},cards),
+      el('section',{class:'section'},el('h2',{},'Awards'),el('div',{class:'award-links'},
+        link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link')))];
+  }
+  const page=Math.min(20,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0)),d=await api('collections?'+new URLSearchParams({collection,page}));
+  const ranked=collection==='sight-and-sound';
+  const cards=d.items.map(x=>{
+    const r=x.film||{title:x.title,year:x.year,meta:{}};
+    const href=x.film?pageFor(x.film):'/browse/movie?'+new URLSearchParams({q:x.title,year:x.year});
+    return el('a',{class:'collection-film'+(ranked?' ranked':''),href,'aria-label':(ranked?'Rank '+x.rank+', ':'')+x.title+', '+x.year+(x.film?'':', search')},
+      ranked?el('span',{class:'award-year'},x.rank):null,poster(r),
+      el('div',{class:'award-caption'},el('h3',{},x.title),el('p',{},x.year)),el('span',{class:'award-action'},x.film?'›':'Search'));
+  });
+  return [link('/discover','‹ Discover','text-link collection-back'),
+    pageTitle(d.title,d.source?link(d.source,'Official poll ↗','text-link',{target:'_blank',rel:'noopener noreferrer'}):null),
+    el('p',{class:'collection-intro'},d.description),
+    d.catalogueAvailable===false?el('p',{class:'notice',role:'status'},'Film links are temporarily unavailable.'):null,
+    el('div',{class:'award-list'},cards),pager(page,d.more,p=>'/discover/'+collection+'?page='+p)];
+}
 function admin() {
   const token=el('input',{type:'password',autocomplete:'off',required:''}),results=el('div'),status=el('p',{role:'status',class:'muted'});
   const load=async()=>{try{status.textContent='Loading…';const d=await api('admin/review',{headers:{Authorization:'Bearer '+token.value}});
@@ -310,7 +336,7 @@ async function render({focus=false}={}) {
   document.title='Exivum — Discover cinema';document.querySelector('#search input').value=url.searchParams.get('q')||'';
   for(const a of document.querySelectorAll('.top nav a')){
     const path=new URL(a.href,location.href).pathname;
-    if(path===url.pathname||path.startsWith('/awards/')&&url.pathname.startsWith('/awards/'))a.setAttribute('aria-current','page');
+    if(path===url.pathname||path.startsWith('/awards/')&&url.pathname.startsWith('/awards/')||path==='/discover'&&url.pathname.startsWith('/discover/'))a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   }
   root.setAttribute('aria-busy','true');root.replaceChildren(el('div',{class:'loading',role:'status'},'Loading…'));
@@ -322,6 +348,7 @@ async function render({focus=false}={}) {
     else if(url.pathname==='/latest'){const d=await api('releases');content=[episodeSection(d.episodes,true)]}
     else if(url.pathname==='/new-releases'){const d=await api('releases');content=[section('New film releases',d.movies,null,false,{kind:'movie',released:true})]}
     else if(url.pathname.startsWith('/awards/'))content=await awardsPage(url);
+    else if(url.pathname==='/discover'||url.pathname.startsWith('/discover/'))content=await discoverPage(url);
     else if(url.pathname==='/admin')content=admin();
     else if(url.pathname==='/my-list')content=myList();
     else content=[pageTitle('Page not found'),empty('This page may have moved.',link('/','Return home','button secondary'))];

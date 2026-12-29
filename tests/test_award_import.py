@@ -36,3 +36,20 @@ class AwardImportTests(unittest.TestCase):
         with patch.object(a,'missing_awards',return_value=[ENTRY]),patch.object(a,'read_seeds',return_value=SEEDS),patch.object(a.base,'connect',return_value=[part]),patch.object(a.base,'api',return_value={'existingIds':[],'existingTmdb':[]}):
             a.publish_awards(60,None,send)
             send.assert_called_once_with([part],'movie',[(DOC['_id'],DOC)],'',recent=True,title_only=True)
+
+    def test_curated_alias_is_exact_and_duplicate_aliases_hold(self):
+        entry={'title':'Breathless','year':1960,'aliases':['À bout de souffle']}
+        doc=dict(DOC,t='À bout de souffle',y=1960)
+        seeds={'movie:123456789a':{'title':doc['t'],'year':1960,'tmdb':269}}
+        with patch.object(a.base,'tmdb') as provider:
+            self.assertEqual(len(list(a.candidates([self.part([doc])],[entry],seeds,60))),1)
+            self.assertEqual(list(a.candidates([self.part([doc,dict(doc,_id='123456789b',t='Breathless')])],[entry],seeds,60)),[])
+            provider.assert_not_called()
+
+    def test_curated_pages_share_existing_award_lane(self):
+        def api(path):
+            if 'best-picture' in path:return {'catalogueAvailable':True,'items':[ENTRY],'more':False}
+            if 'french-new-wave' in path:return {'catalogueAvailable':True,'items':[{'title':'Breathless','year':1960,'aliases':['À bout de souffle']}],'more':False}
+            return {'catalogueAvailable':True,'items':[],'more':False}
+        with patch.object(a.base,'api',side_effect=api):
+            self.assertEqual([e['title'] for e in a.missing_awards(True)],['The Godfather','Breathless'])
