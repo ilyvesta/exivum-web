@@ -22,9 +22,9 @@ export function movieList(r){
 export function cursorOK(source,cursor){return ['movie','series'].includes(source)&&typeof cursor==='string'&&(cursor===''||new RegExp(source==='movie'?'^[a-f0-9]{10}$':'^[a-f0-9]{12}$').test(cursor));}
 // Shared conservative UTC-day budget. Unlock six equal windows over the day,
 // retaining headroom for the scheduled release briefings.
-export const DAILY_WRITE_BUDGET = 75000;
+export const DAILY_WRITE_BUDGET = 95000;
 export function writeCeiling(now = new Date(), priority = false) {
- const unlocked = (Math.floor(now.getUTCHours() / 4) + 1) * (DAILY_WRITE_BUDGET / 6);
+ const unlocked = Math.floor((Math.floor(now.getUTCHours() / 4) + 1) * DAILY_WRITE_BUDGET / 6);
  return priority ? DAILY_WRITE_BUDGET : unlocked - 1000;
 }
 // Read-only diagnostic; the reservation below remains the sole authority.
@@ -64,3 +64,4 @@ export async function unpackMetadata(payload){
  const bytes=payload instanceof Uint8Array?payload:new Uint8Array(payload);
  const out=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();return JSON.parse(out);
 }
+
