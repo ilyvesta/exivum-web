@@ -42,82 +42,125 @@ def verified_id(row,seeds):
         return r["tmdb"]
     return None
 
-def enrich_one(row,seeds,release_id=None,review_id=None):
+def enrich_one(row,seeds,release_id=None,review_id=None,expected_mid=None):
     mid=review_id if review_id is not None else release_id if release_id is not None else verified_id(row,seeds)
     if mid is None:
         params={"query":row["title"],"include_adult":"false","language":"en-US"}
         if row["year"]:params["year" if row["kind"]=="movie" else "first_air_date_year"]=row["year"]
         result=base.tmdb("search/"+("movie" if row["kind"]=="movie" else "tv"),**params)
         mid=base.exact_match(row,result.get("results",[])) if result.get("total_pages",1)<=1 else None
+    # A globally ranked provider ID is discovery evidence, not proof of identity.
+    if expected_mid is not None and mid!=expected_mid:return False,False
     meta=base.get_metadata(row["kind"],mid) if mid else {"status":"review"}
     result=base.api("sync/metadata",dict(meta,id=row["id"],digest=row["digest"],**({"releasePriority":True} if release_id is not None else {"verifiedSeriesPriority":True} if review_id is not None else {})))
     time.sleep(.25)
     return bool(result.get("changed")),bool(mid)
 
+def _award_rows():
+    """Use the same independently curated exact title/year matches as the awards pages."""
+    for page in range(6):
+        for collection in ("best-picture","cannes"):
+            result=base.api(f"awards?collection={collection}&page={page}")
+            if result.get("catalogueAvailable") is not True:continue
+            ids=[r["film"]["id"] for r in result.get("items",[]) if r.get("film") and r["film"].get("status")=="pending"]
+            if ids:
+                yield from base.api("sync/pending?"+urlencode([("id",i) for i in dict.fromkeys(ids)]))["items"]
+
+def _provider_rows():
+    """Bounded direct TMDB current and historical rankings; lookup is read-only."""
+    seen=set()
+    # Two pages per list, both kinds; the seed registry provides wider history.
+    for page in (1,2):
+        for kind,api_kind in (("movie","movie"),("series","tv")):
+            for historical in (False,True):
+                path=f"discover/{api_kind}" if historical else f"{api_kind}/popular"
+                params={"language":"en-US","page":page}
+                if historical:params.update(sort_by="vote_count.desc",include_adult="false")
+                result=base.tmdb(path,**params)
+                entries=[]
+                for r in result.get("results",[]):
+                    if r.get("adult") or type(r.get("id")) is not int or r["id"]<=0:continue
+                    title=r.get("title" if kind=="movie" else "name")
+                    year=str(r.get("release_date" if kind=="movie" else "first_air_date") or "")[:4]
+                    key=(kind,r["id"])
+                    if not title or not year.isdigit() or key in seen:continue
+                    seen.add(key)
+                    entries.append(dict(kind=kind,title=title,year=int(year),tmdb=r["id"]))
+                if entries:
+                    yield from base.api("sync/priority-candidates",{"entries":entries[:25]}).get("items",[])
+
+def _prominent_seed_ids(seeds):
+    groups=[]
+    for kind in ("movie","series"):
+        ids=[i for i,r in seeds.items() if i.startswith(kind+":") and (base.integer(r.get("votes"))>=100 or 0<base.integer(r.get("trend_rank"))<=100)]
+        groups.append(sorted(ids,key=lambda i:(-base.integer(seeds[i].get("votes")),i)))
+    return [group[n] for n in range(max(map(len,groups),default=0)) for group in groups if n<len(group)]
+
 def enrich_priority(limit,directory=None):
     if not 1<=limit<=1000:raise ValueError("Invalid enrichment limit")
-    seeds=read_seeds(directory)
-    ordered=sorted(seeds,key=lambda i:(-base.integer(seeds[i].get("votes")),i))
+    seeds=read_seeds(directory);ordered=_prominent_seed_ids(seeds)
     counts=Counter();seen=set()
-    def process(rows,cap,seed_only=False):
+    known_mids={(i.split(":")[0],r["tmdb"]):i for i,r in seeds.items()}
+    def cap(percent):return max(1,limit*percent//100)
+    def attempt(row,bucket,**kwargs):
+        if row["id"] in seen or counts["attempted"]>=limit:return False
+        seen.add(row["id"])
+        changed,matched=enrich_one(row,seeds,**kwargs)
+        counts["attempted"]+=1;counts["written"]+=changed;counts["matched"]+=matched and changed
+        counts[bucket+"_attempted"]+=1;counts[bucket+"_written"]+=changed
+        return True
+    def process(rows,bucket,maximum,seed_only=False):
         for row in rows:
-            if counts["attempted"]>=limit or cap<=0:return
-            if row["id"] in seen or (seed_only and verified_id(row,seeds) is None):continue
-            seen.add(row["id"]);cap-=1
-            changed,matched=enrich_one(row,seeds);counts["attempted"]+=1
-            counts["written"]+=changed;counts["matched"]+=matched and changed
-    # First reserve up to a quarter of the existing budget for currently
-    # airing/available releases. Never increase the configured TMDB workload.
-    # A stale worker may ignore order=release: require its explicit marker.
+            if counts["attempted"]>=limit or counts[bucket+"_attempted"]>=maximum:return
+            if seed_only and verified_id(row,seeds) is None:continue
+            attempt(row,bucket)
+
     feed=base.api("sync/pending?order=release")
     if feed.get("priority")=="release":
-        release_cap=max(1,limit//4)
-        known_mids={(i.split(":")[0],r["tmdb"]):i for i,r in seeds.items()}
         for row in feed.get("items",[]):
             mid=row.get("releaseTmdb");ident=row["id"]
             if type(mid) is not int or mid<=0 or ident in seen:continue
-            seen.add(ident)
-            seed=seeds.get(ident)
-            if (seed and verified_id(row,seeds)!=mid) or known_mids.get((row["kind"],mid),ident)!=ident:
-                counts["release_conflicts"]+=1;continue
-            if counts["attempted"]>=release_cap:
-                seen.discard(ident);break
-            changed,matched=enrich_one(row,seeds,release_id=mid)
-            counts["attempted"]+=1;counts["written"]+=changed;counts["matched"]+=matched and changed
-            counts["release_attempted"]+=1;counts["release_written"]+=changed
-    # Independently verified popular catalogue IDs get part of the existing
-    # enrichment allowance; not an additional job or higher D1 write ceiling.
-    # Require the pinned series registry to be available for conflict checks.
+            if (ident in seeds and verified_id(row,seeds)!=mid) or known_mids.get((row["kind"],mid),ident)!=ident:
+                seen.add(ident);counts["release_conflicts"]+=1;continue
+            if counts["release_attempted"]>=cap(10) or counts["attempted"]>=limit:break
+            attempt(row,"release",release_id=mid)
     proof=base.api("sync/pending?order=verified-series")
     known_series={r["tmdb"]:i for i,r in seeds.items() if i.startswith("series:")}
     if proof.get("priority")=="verified-series" and known_series:
-        cap=min(12,max(1,limit//5),limit-counts["attempted"])
         for row in proof.get("items",[]):
-            if counts["verified_series_attempted"]>=cap or counts["attempted"]>=limit:break
+            if counts["verified_series_attempted"]>=min(12,max(1,limit//5)) or counts["attempted"]>=limit:break
             ident=row["id"];mid=row.get("reviewTmdb");method=row.get("proofMethod")
             if ident in seen or not ident.startswith("series:") or type(mid) is not int or mid<=0 or method not in ("episode_titles","pinned_registry"):continue
-            seen.add(ident)
             if (known_series.get(mid,ident)!=ident or (ident in seeds and verified_id(row,seeds)!=mid)
                     or (method=="pinned_registry" and verified_id(row,seeds)!=mid)):
-                counts["verified_series_conflicts"]+=1;continue
-            changed,matched=enrich_one(row,seeds,review_id=mid)
-            counts["attempted"]+=1;counts["written"]+=changed;counts["matched"]+=matched and changed
-            counts["verified_series_attempted"]+=1;counts["verified_series_written"]+=changed
-    # Seed pass bounded to 100 source queries per run; matched/review rows are excluded server-side.
-    seed_cap=max(1,limit//2)
+                seen.add(ident);counts["verified_series_conflicts"]+=1;continue
+            attempt(row,"verified_series",review_id=mid)
+    # Protect award winners and historically prominent titles from the recent-upload queue.
+    if counts["attempted"]<limit:process(_award_rows(),"award",cap(20))
+    if counts["attempted"]<limit and base.api("health").get("prominenceRanking"):
+        for row in _provider_rows():
+            if counts["provider_attempted"]>=cap(15) or counts["attempted"]>=limit:break
+            mid=row.get("expectedTmdb");ident=row["id"]
+            if type(mid) is not int or mid<=0 or ident in seen:continue
+            if (ident in seeds and verified_id(row,seeds)!=mid) or known_mids.get((row["kind"],mid),ident)!=ident:
+                seen.add(ident);counts["provider_conflicts"]+=1;continue
+            attempt(row,"provider",expected_mid=mid)
+    # Reserve up to 10% of the remaining allowance for real local demand and
+    # at most 5% for general recent titles. Unused award/provider slots go
+    # back into the independently verified historical seed pool, not recency.
+    seed_target=max(0,limit-counts["attempted"]-cap(5)-cap(5))
     for start in range(0,min(len(ordered),6000),60):
-        if counts["attempted"]>=seed_cap:break
-        ids=ordered[start:start+60]
-        rows=base.api("sync/pending?"+urlencode([("id",i) for i in ids]))["items"]
-        process(rows,seed_cap-counts["attempted"],True)
-    popular_target=min(limit,counts["attempted"]+max(1,limit//4))
-    while counts["attempted"]<popular_target:
+        if counts["seed_attempted"]>=seed_target or counts["attempted"]>=limit:break
+        rows=base.api("sync/pending?"+urlencode([("id",i) for i in ordered[start:start+60]]))["items"]
+        process(rows,"seed",seed_target,True)
+    popular_target=cap(5)
+    while counts["popular_attempted"]<popular_target and counts["attempted"]<limit:
         before=counts["attempted"]
-        process(base.api("sync/pending?order=popular")["items"],popular_target-before)
+        process(base.api("sync/pending?order=popular")["items"],"popular",popular_target)
         if counts["attempted"]==before:break
-    while counts["attempted"]<limit:
+    while counts["recent_attempted"]<cap(5) and counts["attempted"]<limit:
         before=counts["attempted"]
-        process(base.api("sync/pending")["items"],limit-before)
+        process(base.api("sync/pending")["items"],"recent",cap(5))
         if counts["attempted"]==before:break
     print("Metadata priority run:",dict(counts),"verified registry entries:",len(seeds),flush=True)
     return dict(counts)
