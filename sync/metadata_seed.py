@@ -6,6 +6,7 @@ No catalogue writes or external requests when the workflow's opt-in is off.
 """
 import json,time,re
 from collections import Counter
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import urlencode
 import sync_catalogue as base
@@ -66,6 +67,15 @@ def _award_rows():
             ids=[r["film"]["id"] for r in result.get("items",[]) if r.get("film") and r["film"].get("status")=="pending"]
             if ids:
                 yield from base.api("sync/pending?"+urlencode([("id",i) for i in dict.fromkeys(ids)]))["items"]
+
+def _cinema_rows():
+    for page in range(6):
+        for collection in ('french-new-wave','italian-neorealism','new-hollywood','sight-and-sound'):
+            result=base.api(f'collections?collection={collection}&page={page}')
+            if result.get('catalogueAvailable') is not True:continue
+            ids=[r['film']['id'] for r in result.get('items',[]) if r.get('film') and r['film'].get('status')=='pending']
+            if ids:
+                yield from base.api('sync/pending?'+urlencode([('id',i) for i in dict.fromkeys(ids)]))['items']
 
 def _provider_rows():
     """Bounded direct TMDB current and historical rankings; lookup is read-only."""
@@ -137,8 +147,16 @@ def enrich_priority(limit,directory=None):
                 seen.add(ident);counts["verified_series_conflicts"]+=1;continue
             attempt(row,"verified_series",review_id=mid)
     # Protect award winners and historically prominent titles from the recent-upload queue.
-    if counts["attempted"]<limit:process(_award_rows(),"award",cap(50))
-    if counts["attempted"]<limit and base.api("health").get("prominenceRanking"):
+    capabilities=base.api("health") if counts["attempted"]<limit else {}
+    if counts["attempted"]<limit:
+        if capabilities.get("cinemaCollections"):
+            for award,cinema in zip_longest(_award_rows(),_cinema_rows()):
+                for row,bucket in ((award,"award"),(cinema,"cinema")):
+                    if row and counts["award_attempted"]+counts["cinema_attempted"]<cap(50):
+                        attempt(row,bucket)
+                if counts["attempted"]>=limit or counts["award_attempted"]+counts["cinema_attempted"]>=cap(50):break
+        else:process(_award_rows(),"award",cap(50))
+    if counts["attempted"]<limit and capabilities.get("prominenceRanking"):
         for row in _provider_rows():
             if counts["provider_attempted"]>=cap(15) or counts["attempted"]>=limit:break
             mid=row.get("expectedTmdb");ident=row["id"]
