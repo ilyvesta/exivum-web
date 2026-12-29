@@ -30,9 +30,18 @@ with sync_playwright() as p:
         hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':1,'isPrimary':True,'clientX':90,'clientY':155})
         assert hero.locator('h1').inner_text()!=first,'swipe must advance feature'
         page.wait_for_timeout(470)
-        page.get_by_role('button',name='Previous featured title').click()
+        expect(hero.locator('.feature-controls')).to_have_count(0)
+        page.get_by_role('button',name='Show featured title 1').click()
         expect(hero.locator('h1')).to_have_text(first)
-        expect(page.get_by_role('button',name='Previous featured title')).to_be_focused()
+        expect(page.get_by_role('button',name='Show featured title 1')).to_have_attribute('aria-current','true')
+        # Tap side of the story, not a CTA, and verify navigation both ways.
+        rect=hero.bounding_box()
+        for fraction in (.9,.1):
+            x=rect['x']+rect['width']*fraction
+            y=rect['y']+60
+            hero.dispatch_event('pointerdown',{'pointerType':'touch','pointerId':2,'isPrimary':True,'clientX':x,'clientY':y})
+            hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':2,'isPrimary':True,'clientX':x,'clientY':y})
+        expect(hero.locator('h1')).to_have_text(first)
         if width==390:
             # Use an actual virtual clock so CI needn't sleep for entire slides.
             page.locator('body').click(position={'x':5,'y':5})
@@ -46,14 +55,12 @@ with sync_playwright() as p:
             hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':7,'isPrimary':True,'clientX':200,'clientY':150})
             page.clock.run_for(8100)
             assert hero.locator('h1').inner_text()!=held, 'hold release must resume slideshow'
-            page.get_by_role('button',name='Pause slideshow').click()
-            held=hero.locator('h1').inner_text()
-            page.clock.run_for(9000)
-            expect(hero.locator('h1')).to_have_text(held)
-            page.get_by_role('button',name='Play slideshow').click()
-        controls=page.locator('.feature-controls').bounding_box()
+            expect(hero.get_by_role('button',name='Pause slideshow')).to_have_count(0)
         frame=hero.bounding_box()
-        assert abs(controls['x']+controls['width']/2-frame['x']-frame['width']/2)<2
+        content=hero.locator('.hero-content').bounding_box()
+        assert content['y']+content['height']>=frame['y']+frame['height']-2
+        assert hero.locator('.hero-content').evaluate("(e)=>parseFloat(getComputedStyle(e).paddingBottom)")<=24
+        expect(hero.locator('.feature-progress')).to_be_visible()
         menu=page.get_by_role('button',name='Menu',exact=True)
         nav=page.locator('#main-navigation')
         expect(nav).to_be_hidden()
