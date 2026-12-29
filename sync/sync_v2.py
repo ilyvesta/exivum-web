@@ -265,7 +265,7 @@ def main():
         if a.award_priority and a.movies and health.get('awardPriorityImport') and health.get('budgetStatus') and remaining>=3000:
             from award_import import publish_awards
             try:
-                publish_awards(a.award_priority,a.seed_dir,send_batch,include_cinema=health.get('cinemaCollections') is True)
+                publish_awards(a.award_priority,a.seed_dir,send_batch,include_cinema=health.get('cinemaCollections') is True,extended=health.get('extendedCinemaCollections') is True)
             except base.TMDBRequestError:
                 print('::warning::Award provider lookup unavailable; continuing normal import.',flush=True)
             remaining=base.api('sync/budget')['bulkRemaining']
