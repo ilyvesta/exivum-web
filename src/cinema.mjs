@@ -1,0 +1,208 @@
+// Editorial movement primers and factual results of the 2022 BFI critics' ballot.
+// The selections for the movements are Exivum's own, not official rankings.
+// Use common theatrical release years for identity checks (some BFI records use
+// production years). Alternate titles are explicit, never fuzzy/year substitutions.
+const parse=(s,ranked=false)=>s.trim().split('\n').map(line=>{
+ const [a,b,c,...rest]=line.split('|');
+ return ranked?{rank:+a,year:+b,title:c,aliases:rest}:{year:+a,title:b,aliases:[c,...rest].filter(Boolean)};
+});
+const french=parse(`
+1955|La Pointe Courte
+1958|Le Beau Serge|Handsome Serge
+1959|The 400 Blows|Les Quatre Cents Coups
+1959|Hiroshima Mon Amour
+1959|The Cousins|Les Cousins
+1960|Breathless|À bout de souffle
+1960|Shoot the Piano Player|Tirez sur le pianiste
+1960|The Good Girls|Les Bonnes Femmes
+1961|A Woman Is a Woman|Une femme est une femme
+1961|Paris Belongs to Us|Paris nous appartient
+1961|Last Year at Marienbad|L'année dernière à Marienbad
+1961|Lola
+1962|Cléo from 5 to 7|Cléo de 5 à 7|Cleo from 5 to 7
+1962|Jules and Jim|Jules et Jim
+1962|Vivre sa vie|My Life to Live
+1962|The Sign of Leo|Le Signe du Lion
+1963|Contempt|Le Mépris
+1963|Bay of Angels|La Baie des Anges
+1963|Le Petit Soldat|The Little Soldier
+1964|Band of Outsiders|Bande à part
+1964|The Soft Skin|La Peau douce
+1965|Pierrot le Fou
+1965|Alphaville
+1965|Le Bonheur|Happiness
+1966|Masculin Féminin
+1966|The War Is Over|La guerre est finie
+1967|Weekend|Week End
+1967|Two or Three Things I Know About Her|Deux ou trois choses que je sais d'elle
+1967|La Chinoise
+1968|Stolen Kisses|Baisers volés
+1969|My Night at Maud's|Ma nuit chez Maud
+`);
+const italian=parse(`
+1943|Ossessione|Obsession
+1945|Rome, Open City|Rome Open City|Roma città aperta
+1946|Shoeshine|Sciuscià
+1946|Paisan|Paisà
+1948|Bicycle Thieves|Ladri di biciclette|The Bicycle Thief
+1948|Germany Year Zero|Germania anno zero
+1948|La Terra Trema|The Earth Trembles
+1949|Bitter Rice|Riso amaro
+1950|Stromboli|Stromboli terra di Dio
+1950|The Flowers of St. Francis|Francesco, giullare di Dio
+1951|Miracle in Milan|Miracolo a Milano
+1951|Bellissima
+1952|Umberto D.
+1952|Europe '51|Europa '51
+1953|I Vitelloni
+1954|Journey to Italy|Viaggio in Italia|Voyage to Italy
+1954|La Strada
+1956|Il Tetto|The Roof
+1960|Rocco and His Brothers|Rocco e i suoi fratelli
+`);
+const hollywood=parse(`
+1967|Bonnie and Clyde
+1967|The Graduate
+1967|Point Blank
+1967|In the Heat of the Night
+1969|Easy Rider
+1969|Midnight Cowboy
+1969|The Wild Bunch
+1970|Five Easy Pieces
+1970|M*A*S*H|MASH
+1970|Wanda
+1971|The Last Picture Show
+1971|The French Connection
+1971|McCabe & Mrs. Miller|McCabe and Mrs. Miller
+1971|Klute
+1972|The Godfather
+1972|Deliverance
+1973|Mean Streets
+1973|The Long Goodbye
+1973|Badlands
+1973|The Last Detail
+1974|The Conversation
+1974|Chinatown
+1974|The Godfather Part II|The Godfather Part 2
+1974|A Woman Under the Influence
+1975|Nashville
+1975|One Flew Over the Cuckoo's Nest
+1975|Jaws
+1975|Dog Day Afternoon
+1976|Taxi Driver
+1976|Network
+1976|All the President's Men
+1977|Annie Hall
+1977|Close Encounters of the Third Kind
+1978|The Deer Hunter
+1979|Apocalypse Now
+1980|Raging Bull
+`);
+const sight=parse(`
+1|1975|Jeanne Dielman, 23 quai du Commerce, 1080 Bruxelles
+2|1958|Vertigo
+3|1941|Citizen Kane
+4|1953|Tokyo Story|Tōkyō monogatari
+5|2000|In the Mood for Love|Fa yeung nin wa
+6|1968|2001: A Space Odyssey
+7|1999|Beau Travail
+8|2001|Mulholland Drive|Mulholland Dr.
+9|1929|Man with a Movie Camera
+10|1952|Singin' in the Rain
+11|1927|Sunrise: A Song of Two Humans|Sunrise
+12|1972|The Godfather
+13|1939|The Rules of the Game|La Règle du jeu
+14|1962|Cléo from 5 to 7|Cléo de 5 à 7
+15|1956|The Searchers
+16|1943|Meshes of the Afternoon
+17|1990|Close-Up|Nema-ye Nazdik
+18|1966|Persona
+19|1979|Apocalypse Now
+20|1954|Seven Samurai|Shichinin no samurai
+21|1928|The Passion of Joan of Arc|La Passion de Jeanne d'Arc
+21|1949|Late Spring|Banshun
+23|1967|PlayTime
+24|1989|Do the Right Thing
+25|1966|Au Hasard Balthazar
+25|1955|The Night of the Hunter
+27|1985|Shoah
+28|1966|Daisies|Sedmikrásky
+29|1976|Taxi Driver
+30|2019|Portrait of a Lady on Fire|Portrait de la jeune fille en feu
+31|1975|Mirror|Zerkalo
+31|1960|Psycho
+31|1963|8½|8 1/2|Eight and a Half
+34|1934|L'Atalante
+35|1955|Pather Panchali
+36|1931|City Lights
+36|1931|M
+38|1959|Some Like It Hot
+38|1960|Breathless|À bout de souffle
+38|1954|Rear Window
+41|1948|Bicycle Thieves|Ladri di biciclette|The Bicycle Thief
+41|1950|Rashomon
+43|1977|Killer of Sheep
+43|1979|Stalker
+45|1966|The Battle of Algiers|La battaglia di Algeri
+45|1959|North by Northwest
+45|1975|Barry Lyndon
+48|1970|Wanda
+48|1955|Ordet|The Word
+50|1959|The 400 Blows|Les Quatre Cents Coups
+50|1993|The Piano
+52|1974|Ali: Fear Eats the Soul|Fear Eats the Soul|Angst essen Seele auf
+52|1977|News from Home
+54|1982|Blade Runner
+54|1925|Battleship Potemkin
+54|1963|Contempt|Le Mépris
+54|1924|Sherlock Jr.
+54|1960|The Apartment
+59|1983|Sans Soleil|Sunless
+60|2016|Moonlight
+60|1960|La Dolce Vita
+60|1991|Daughters of the Dust
+63|1942|Casablanca
+63|1990|Goodfellas
+63|1949|The Third Man
+66|1973|Touki Bouki
+67|2000|The Gleaners and I|Les glaneurs et la glaneuse
+67|1962|La Jetée|The Jetty
+67|1966|Andrei Rublev
+67|1927|Metropolis
+67|1948|The Red Shoes
+72|1988|My Neighbor Totoro|My Neighbour Totoro
+72|1954|Journey to Italy|Viaggio in Italia|Voyage to Italy
+72|1960|L'Avventura
+75|1959|Imitation of Life
+75|1954|Sansho the Bailiff|Sanshō dayū
+75|2001|Spirited Away
+78|1994|Sátántangó
+78|1991|A Brighter Summer Day
+78|1974|Céline and Julie Go Boating|Céline et Julie vont en bateau
+78|1950|Sunset Boulevard|Sunset Blvd.
+78|1936|Modern Times
+78|1946|A Matter of Life and Death|Stairway to Heaven
+78|1988|Histoire(s) du cinéma
+85|1965|Pierrot le Fou
+85|1973|The Spirit of the Beehive|El espíritu de la colmena
+85|1986|Blue Velvet
+88|1994|Chungking Express
+88|1980|The Shining
+90|1953|The Earrings of Madame de...|Madame de...
+90|1963|The Leopard|Il Gattopardo
+90|1953|Ugetsu|Ugetsu Monogatari
+90|2000|Yi Yi|A One and a Two
+90|2019|Parasite
+95|2017|Get Out
+95|2004|Tropical Malady
+95|1966|Black Girl|La Noire de...
+95|1926|The General
+95|1956|A Man Escaped|Un condamné à mort s'est échappé
+95|1968|Once Upon a Time in the West
+`,true);
+export const cinemaCollections={
+ 'french-new-wave':{title:'French New Wave',description:'A new generation of French directors reinvented cinema with restless cameras, personal stories and playful editing.',period:'1955–1969',entries:french,cover:[5,2,12]},
+ 'italian-neorealism':{title:'Italian Neorealism',description:'From wartime streets to postwar hardship, filmmakers turned their cameras toward everyday lives.',period:'1943–1960',entries:italian,cover:[4,1,12]},
+ 'new-hollywood':{title:'New Hollywood',description:'American filmmakers broke with studio conventions, exploring antiheroes, moral ambiguity and a changing society.',period:'1967–1980',entries:hollywood,cover:[28,14,20]},
+ 'sight-and-sound':{title:'Sight & Sound Top 100',description:'The results of the 2022 international critics’ poll, including shared ranks.',period:'2022 critics’ poll',source:'https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time',entries:sight,cover:[0,1,4]}
+};
