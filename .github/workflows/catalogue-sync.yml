@@ -81,8 +81,9 @@ jobs:
             [ "$TMDB_ENABLED" = yes ] || { echo "TMDB enrichment is paused or credentials failed verification. Check TMDB_ENABLED and TMDB_READ_TOKEN."; exit 1; }
             python sync/sync_v2.py --movies 0 --series 0 --enrich 250 --seed-dir .metadata-seeds
           else
-            enrich=0; reconcile=0
-            [ "$TMDB_ENABLED" != yes ] || enrich=100
+            enrich=0; awards=0; reconcile=0
+            [ "$TMDB_ENABLED" != yes ] || { enrich=50; awards=60; }
             [ "$RECONCILE_ENABLED" != yes ] || reconcile=3
-            python sync/sync_v2.py --movies 8000 --series 1600 --recent 20 --first-sweep-only --movie-title-first --enrich "$enrich" --seed-dir .metadata-seeds --reconcile "$reconcile"
+            python sync/sync_v2.py --movies 8000 --series 1600 --recent 20 --first-sweep-only --movie-title-first --enrich "$enrich" --award-priority "$awards" --seed-dir .metadata-seeds --reconcile "$reconcile"
           fi
+
