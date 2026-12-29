@@ -87,3 +87,25 @@ class MetadataSeedTests(unittest.TestCase):
    r=m.enrich_priority(50)
    self.assertEqual(r["award_attempted"]+r["cinema_attempted"],25)
    self.assertGreater(r["cinema_attempted"],0)
+
+class DirectorCreditsTests(unittest.TestCase):
+ def test_directors_distinguish_person_ids_and_jobs(self):
+  crew=[{"id":1,"name":"Same Name","job":"Director"},{"id":2,"name":"Same Name","job":"Director"},{"id":1,"name":"Same Name","job":"Director"},{"id":3,"name":"Producer","job":"Producer"},{"id":True,"name":"Bad","job":"Director"}]
+  self.assertEqual(m.base.director_credits(crew),[{"id":1,"name":"Same Name"},{"id":2,"name":"Same Name"}])
+  with patch.object(m.base,"tmdb",return_value={"id":123,"crew":crew}):
+   self.assertEqual(len(m.base.get_director_credits(123)),2)
+  with patch.object(m.base,"tmdb",return_value={"id":124,"crew":crew}):
+   with self.assertRaises(m.base.TMDBRequestError):m.base.get_director_credits(123)
+
+ def test_credit_backfill_shares_enrichment_limit(self):
+  rows=[{"id":"movie:"+str(i).zfill(10),"digest":"x","tmdb_id":i} for i in range(1,21)]
+  def api(path,*args):
+   if path=="health":return {"directorFilmographies":True}
+   if path=="sync/directors/pending":return {"items":rows}
+   if path=="sync/directors":return {"changed":1}
+   return {"items":[]}
+  with patch.object(m.base,"api",side_effect=api),patch.object(m.base,"get_director_credits",return_value=[{"id":1,"name":"Director"}]) as credits:
+   result=m.enrich_priority(50)
+   self.assertEqual(result["director_attempted"],5)
+   self.assertEqual(result["attempted"],5)
+   self.assertEqual(credits.call_count,5)

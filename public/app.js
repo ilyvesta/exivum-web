@@ -270,7 +270,7 @@ async function detail(id) {
       m.trailer?link('https://www.youtube.com/watch?v='+m.trailer,'Trailer ↗','button secondary',{target:'_blank',rel:'noopener noreferrer'}):null),
     !hasChoices?el('p',{class:'handoff-note'},'Opens in Telegram.'):null,
     m.overview?el('p',{class:'details-text'},m.overview):null,
-    m.director?el('p',{class:'director'},el('strong',{},'Director'), ' '+m.director):null);
+    r.kind==='movie'&&Array.isArray(m.directors)?(m.directors.length?el('p',{class:'director'},el('strong',{},m.directors.length===1?'Director':'Directors'),' ',m.directors.flatMap((person,i)=>[i?', ':null,link('/director/'+person.id,person.name,'text-link')])):null):m.director?el('p',{class:'director'},el('strong',{},'Director'), ' '+m.director):null);
   const hero=el('section',{class:'detail-hero'},src?el('img',{src,class:'detail-backdrop',alt:''}):null,el('div',{class:'detail-inner'},poster(r),info));
   let panel = hasChoices ? r.kind==='movie'?moviePanel(el,movieData,tg(r)):seriesPanel(el,r) : null;
   // A latest episode remains accessible even if the season summary is incomplete.
@@ -281,6 +281,11 @@ async function detail(id) {
   return [hero,panel,alternatePanel,m.cast?.length?el('section',{class:'section'},el('h2',{},'Cast'),el('div',{class:'cast'},m.cast.map(c=>el('div',{class:'cast-person'},poster(c,c.photo),el('h3',{},c.name),c.character?el('p',{},c.character):null)))):null,
     section('More like this',related,null,true,{kind:r.kind}),
     r.tmdb_id?link('https://www.themoviedb.org/'+(r.kind==='movie'?'movie':'tv')+'/'+r.tmdb_id,'View on TMDB ↗','text-link attribution',{target:'_blank',rel:'noopener'}):null];
+}
+async function directorPage(url) {
+ const id=url.pathname.split('/')[2],page=Math.min(100,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0));
+ const d=await api('director/'+encodeURIComponent(id)+'?page='+page);
+ return [pageTitle(d.name),el('h2',{class:'section-head'},'Films on Exivum'),d.items.length?cardGrid(d.items,{kind:'movie'}):empty('No more films.',link('/director/'+id,'Back to filmography','button secondary')),pager(page,d.more,n=>'/director/'+id+'?page='+n)];
 }
 async function awardsPage(url) {
   const collection=url.pathname.split('/')[2],page=Math.min(20,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0)),d=await api('awards?'+new URLSearchParams({collection,page}));
@@ -350,6 +355,7 @@ async function render({focus=false}={}) {
     else if(url.pathname.startsWith('/title/'))content=await detail(decodeURIComponent(url.pathname.slice(7)));
     else if(url.pathname==='/latest'){const d=await api('releases');content=[episodeSection(d.episodes,true)]}
     else if(url.pathname==='/new-releases'){const d=await api('releases');content=[section('New film releases',d.movies,null,false,{kind:'movie',released:true})]}
+    else if(url.pathname.startsWith('/director/'))content=await directorPage(url);
     else if(url.pathname.startsWith('/awards/'))content=await awardsPage(url);
     else if(url.pathname==='/discover'||url.pathname.startsWith('/discover/'))content=await discoverPage(url);
     else if(url.pathname==='/admin')content=admin();

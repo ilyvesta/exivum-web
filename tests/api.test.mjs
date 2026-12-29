@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFileSync} from 'node:fs';import worker,{cleanRow,searchQuery,metadata} from '../src/worker.mjs';
 const schema=readFileSync(new URL('../migrations/0001_catalogue.sql',import.meta.url),'utf8');
-const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={query:q,bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await (/^SELECT\b/.test(s.query)?s.all():s.run()));sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
+const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0004_director_credits.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={query:q,bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await (/^SELECT\b/.test(s.query)?s.all():s.run()));sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
 const token='s'.repeat(48),admin='a'.repeat(48);const row={id:'movie:123456789a',title:'Sample Movie',year:2020,count:2,hits:5,added:1700000000,details:{qualities:['1080p']},digest:'1'.repeat(64)};const series={...row,id:'series:123456789abc',title:'Sample Show',details:{seasons:[{season:1,episodes:[2,1,2],pack:true}]},digest:'2'.repeat(64)};
 const env=()=>({DB:makeDB(),SYNC_TOKEN:token,ADMIN_TOKEN:admin});
 const call=(e,path,data,key)=>worker.fetch(new Request('https://example.test/api/'+path,{method:data===undefined?'GET':'POST',headers:key?{Authorization:'Bearer '+key,'content-type':'application/json'}:{},body:data===undefined?undefined:JSON.stringify(data)}),e);
@@ -353,4 +353,41 @@ test('festival pages resolve exact title and release year; tied awards remain di
  assert.ok(result.items.some(x=>x.title==='Spirited Away'&&x.awardYear===2002&&x.film?.id===r.id));
  assert.ok(result.items.some(x=>x.title==='Bloody Sunday'&&x.awardYear===2002));
  const v=await(await call(e,'awards?collection=venice')).json();assert.equal(v.items[0].award,'Golden Lion');
+});
+
+test('director pages use person ids not names, support co-directors, and only list available matched movies',async()=>{
+ const e=env(),a={...row,id:'movie:aaaaaaaaaa',title:'First Film',year:2020,count:3},b={...row,id:'movie:bbbbbbbbbb',title:'Second Film',year:2021},c={...row,id:'movie:cccccccccc',title:'Other Film',year:2022},d={...row,id:'movie:dddddddddd',title:'Missing Film',year:2023,count:0};
+ await add(e,[a,b,c,d,series]);
+ const credit=(id,name='Same Name')=>({id,name});
+ for(const [r,mid,credits] of [[a,101,[credit(8),credit(9,'Co-director')]],[b,102,[credit(8)]],[c,103,[credit(10)]],[d,104,[credit(8)]],[series,105,[credit(8)]]])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:mid,meta:{directors:credits}},token);
+ const films=async id=>(await(await call(e,'director/'+id)).json()).items.map(r=>r.id);
+ assert.deepEqual(await films(8),[b.id,a.id]);assert.deepEqual(await films(9),[a.id]);assert.deepEqual(await films(10),[c.id]);assert.equal((await call(e,'director/77')).status,404);
+ const detail=await(await call(e,'title/'+a.id)).json();assert.deepEqual(detail.meta.directors,[credit(8),credit(9,'Co-director')]);
+ await add(e,[{...b,count:0,digest:'3'.repeat(64)}]);assert.deepEqual(await films(8),[a.id]);
+ await add(e,[{...b,count:2,digest:'4'.repeat(64)}]);assert.deepEqual(await films(8),[b.id,a.id]);
+ await add(e,[{...b,title:'New Identity',digest:'5'.repeat(64)}]);assert.deepEqual(await films(8),[a.id]);
+ await call(e,'sync/delete',{ids:[a.id]},token);assert.equal((await call(e,'director/8')).status,404);
+});
+test('legacy director credit backfill is authenticated, exact, idempotent, and preserves full metadata',async()=>{
+ const e=v2env();await publish(e,'movie',[row],[movie]);await call(e,'sync/metadata',{id:row.id,digest:row.digest,status:'matched',tmdb_id:11,meta:{director:'Original Name',overview:'Preserved description',genres:['Drama'],poster:'/poster.jpg'}},token);
+ const pending=await(await call(e,'sync/directors/pending',undefined,token)).json();assert.equal(pending.items[0].id,row.id);
+ assert.equal((await call(e,'sync/directors/pending')).status,401);
+ const payload={id:row.id,digest:row.digest,tmdb_id:11,directors:[{id:100,name:'Verified Director'}]};
+ assert.equal((await call(e,'sync/directors',payload)).status,401);
+ assert.equal((await(await call(e,'sync/directors',{...payload,tmdb_id:12},token)).json()).changed,0);
+ assert.equal((await(await call(e,'sync/directors',{...payload,digest:'9'.repeat(64)},token)).json()).changed,0);
+ assert.equal((await call(e,'sync/directors',{...payload,directors:[{id:'100',name:'Wrong'}]},token)).status,400);
+ assert.equal((await(await call(e,'sync/directors',payload,token)).json()).changed,1);
+ assert.equal((await(await call(e,'sync/directors',payload,token)).json()).changed,0);
+ const detail=await(await call(e,'title/'+row.id)).json();assert.equal(detail.meta.overview,'Preserved description');assert.equal(detail.tmdb_id,11);assert.deepEqual(detail.meta.directors,payload.directors);assert.deepEqual(detail.meta.genres,['Drama']);
+ assert.equal((await(await call(e,'sync/directors/pending',undefined,token)).json()).items.length,0);
+ assert.deepEqual((await(await call(e,'director/100')).json()).items.map(x=>x.id),[row.id]);
+});
+test('director pages deduplicate exact provider identities before pagination and empty credits are complete',async()=>{
+ const e=env(),a={...row,id:'movie:aaaaaaaaaa',title:'First Film',count:2},b={...row,id:'movie:bbbbbbbbbb',title:'FirstFilm',count:10},c={...row,id:'movie:cccccccccc',title:'No Director'};
+ await add(e,[a,b,c]);
+ for(const r of [a,b])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:101,meta:{directors:[{id:88,name:'A Director'}]}},token);
+ await call(e,'sync/metadata',{id:c.id,digest:c.digest,status:'matched',tmdb_id:102,meta:{directors:[]}},token);
+ assert.deepEqual((await(await call(e,'director/88')).json()).items.map(x=>x.id),[b.id]);
+ assert.deepEqual((await(await call(e,'sync/directors/pending',undefined,token)).json()).items,[]);
 });

@@ -1,3 +1,4 @@
+import {directorCredits,MAX_DIRECTORS} from './directors.mjs';
 import {rankPopular} from './popularity.mjs';
 import {collections,matchingAward,awardKey} from './awards.mjs';
 import {cinemaCollections} from './cinema.mjs';
@@ -13,7 +14,7 @@ const number=(x,max=2147483647)=>Number.isSafeInteger(x)&&x>=0&&x<=max?x:0;
 const arr=(x,n)=>Array.isArray(x)?x.slice(0,n):[];
 const paths=x=>typeof x==='string'&&imagePath.test(x)?x:null;
 export function metadata(m={}) {
-  return {poster:paths(m.poster),backdrop:paths(m.backdrop),overview:text(m.overview,2400),genres:arr(m.genres,12).map(x=>text(x,60)).filter(Boolean),runtime:number(m.runtime,2000),votes:number(m.votes,100000000),popularity:typeof m.popularity==='number'&&Number.isFinite(m.popularity)&&m.popularity>=0?Math.min(m.popularity,100000000):0,rating:typeof m.rating==='number'&&m.rating>=0&&m.rating<=10?m.rating:null,cast:arr(m.cast,8).map(x=>({name:text(x?.name,100),character:text(x?.character,120),photo:paths(x?.photo)})),director:text(m.director,120),status:text(m.status,40),trailer:typeof m.trailer==='string'&&/^[\w-]{11}$/.test(m.trailer)?m.trailer:null};
+  return {poster:paths(m.poster),backdrop:paths(m.backdrop),overview:text(m.overview,2400),genres:arr(m.genres,12).map(x=>text(x,60)).filter(Boolean),runtime:number(m.runtime,2000),votes:number(m.votes,100000000),popularity:typeof m.popularity==='number'&&Number.isFinite(m.popularity)&&m.popularity>=0?Math.min(m.popularity,100000000):0,rating:typeof m.rating==='number'&&m.rating>=0&&m.rating<=10?m.rating:null,cast:arr(m.cast,8).map(x=>({name:text(x?.name,100),character:text(x?.character,120),photo:paths(x?.photo)})),director:text(m.director,120),...(Array.isArray(m.directors)?{directors:directorCredits(m.directors)}:{}),status:text(m.status,40),trailer:typeof m.trailer==='string'&&/^[\w-]{11}$/.test(m.trailer)?m.trailer:null};
 }
 export function cleanRow(r){
  if(!r||!ID.test(r.id)||typeof r.title!=='string'||!r.title.trim()||!/^[a-f0-9]{64}$/.test(r.digest)) throw Error('Invalid catalogue row');
@@ -26,7 +27,7 @@ export function searchQuery(q){return (q.normalize('NFKC').match(/[\p{L}\p{N}]+/
 const json=(data,status=200,cache=false)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':cache?'public, max-age=60':'no-store','x-content-type-options':'nosniff'}});
 const parse=(s)=>{try{return JSON.parse(s)}catch{return {}}};
 const publicRow=r=>({id:r.id,kind:r.kind,title:r.title,year:r.year,count:r.count,added:r.added,anime:!!r.anime,meta:parse(r.meta),details:parse(r.details),tmdb_id:r.tmdb_id,status:r.status});
-const listRow=r=>{const x=publicRow(r);delete x.meta.extra;delete x.meta.cast;delete x.meta.director;return x;};
+const listRow=r=>{const x=publicRow(r);delete x.meta.extra;delete x.meta.cast;delete x.meta.director;delete x.meta.directors;return x;};
 async function auth(req,env,key){if(!env[key]||env[key].length<32)return false; const given=req.headers.get('Authorization')||''; if(given.length>1024)return false; const enc=new TextEncoder(); const a=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(given))),b=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('Bearer '+env[key])));let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 async function body(req){const len=Number(req.headers.get('content-length')||0);if(len>500000)throw Error('Payload too large');const reader=req.body?.getReader();if(!reader)throw Error('Body required');let total=0,chunks=[];while(true){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>500000){await reader.cancel();throw Error('Payload too large');}chunks.push(value);}const all=new Uint8Array(total);let off=0;for(const c of chunks){all.set(c,off);off+=c.length;}return JSON.parse(new TextDecoder().decode(all));}
 const storageFull=async db=>{const r=await db.prepare('SELECT 1').all();return Number(r.meta?.size_after||0)>=430000000;};
@@ -51,7 +52,20 @@ async function cinemaLookup(db,entries){
 }
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.7.0',weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}const directorReady=!!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='title_directors'").first();return json({ok:true,version:'2.8.0',directorFilmographies:directorReady,weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p.startsWith('/api/director/')&&req.method==='GET'){
+   const raw=p.slice('/api/director/'.length),id=Number(raw);
+   if(!/^\d{1,10}$/.test(raw)||!Number.isSafeInteger(id)||id<1||id>2147483647)return json({error:'Not found'},404);
+   const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0)),size=24;
+   const columns=fields.split(',').map(f=>'t.'+f).join(',');
+   const eligible="t.kind='movie' AND t.status='matched' AND t.count>0 AND t.tmdb_id>0 AND "+discoverableSQL('t.');
+   // Primary key lookup by person, then exact linked catalogue rows only; collapse
+   // duplicate provider identities before pagination, not after it.
+   const rows=(await db.prepare(`SELECT * FROM (SELECT ${columns},d.name director_name,ROW_NUMBER() OVER(PARTITION BY t.tmdb_id ORDER BY t.count DESC,t.id) AS duplicate_rank FROM title_directors d JOIN titles t ON t.id=d.title_id WHERE d.person_id=? AND ${eligible}) WHERE duplicate_rank=1 ORDER BY year DESC,title COLLATE NOCASE,id LIMIT ? OFFSET ?`).bind(id,size+1,page*size).all()).results;
+   const name=rows[0]?.director_name||(page?(await db.prepare(`SELECT d.name FROM title_directors d JOIN titles t ON t.id=d.title_id WHERE d.person_id=? AND ${eligible} LIMIT 1`).bind(id).first())?.name:null);
+   if(!name)return json({error:'Not found'},404);
+   return json({id,name,items:rows.slice(0,size).map(listRow),more:rows.length>size},200,true);
+ }
  if(p==='/api/releases'&&req.method==='GET'){return json(await readFeed(db,now,fields,listRow),200,true);}
  if(p==='/api/awards'&&req.method==='GET'){
    const name=u.searchParams.get('collection')||'',c=Object.hasOwn(collections,name)?collections[name]:null;if(!c)return json({error:'Not found'},404);
@@ -188,14 +202,14 @@ export async function route(req,env){
      const old=await db.prepare('SELECT cursor FROM sync_cursor WHERE source=?').bind(source).first();
      if(!b.recent&&(old?.cursor||'')!==b.before)return json({error:'Checkpoint changed; restart sync'},409);
      if(source==='movie'&&!titleOnly&&!env.MOVIES)return json({error:'Movie database missing'},503);
-     const changed=rows.length?(await db.prepare(`SELECT id,digest,title,year,count,hits,added FROM titles WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).all()).results:[];
+     const changed=rows.length?(await db.prepare(`SELECT id,digest,title,year,count,hits,added,override,COALESCE(json_array_length(meta,'$.directors'),0) AS director_count FROM titles WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).all()).results:[];
      const oldRows=new Map(changed.map(r=>[r.id,r]));const updates=rows.filter(r=>{const old=oldRows.get(r.id);return !old||(titleOnly?['title','year','count','hits','added'].some(k=>old[k]!==r[k]):old.digest!==r.digest);});
      const mOld=movies.length?(await env.MOVIES.prepare(`SELECT id,digest FROM movie_files WHERE id IN (${movies.map(()=>'?').join(',')})`).bind(...movies.map(r=>r.id)).all()).results:[];const mDig=new Map(mOld.map(r=>[r.id,r.digest]));const mUpdates=movies.filter(r=>mDig.get(r.id)!==r.digest);
      const ranked=updates.length?(await db.prepare(`SELECT id,COUNT(*) AS n FROM title_genres WHERE id IN (${updates.map(()=>'?').join(',')}) GROUP BY id`).bind(...updates.map(r=>r.id)).all()).results:[];
      if((updates.length&&await storageFull(db))||(mUpdates.length&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
      const missing=rows.length?(await db.prepare(`SELECT id FROM sync_missing WHERE id IN (${rows.map(()=>'?').join(',')})`).bind(...rows.map(r=>r.id)).all()).results:[];
      if(b.recent&&!updates.length&&!mUpdates.length&&!missing.length)return json({ok:true,accepted:rows.length,changed:0,filesChanged:0,cursor:b.after,accounting:{measured:0,charged:0,reserved:0}});
-     const reservation=await reserve(db,32*updates.length+6*ranked.reduce((n,r)=>n+r.n,0)+4*mUpdates.length+4);if(!reservation)return json({error:'Daily sync budget reserved'},423);
+     const reservation=await reserve(db,32*updates.length+updates.reduce((n,r)=>{const old=oldRows.get(r.id);return n+(old&&!old.override&&(old.title!==r.title||old.year!==r.year)?Math.min(MAX_DIRECTORS,old.director_count)*4:0)},0)+6*ranked.reduce((n,r)=>n+r.n,0)+4*mUpdates.length+4);if(!reservation)return json({error:'Daily sync budget reserved'},423);
      const writeResults=[];if(mUpdates.length)writeResults.push(...await env.MOVIES.batch(mUpdates.map(m=>env.MOVIES.prepare('INSERT INTO movie_files(id,digest,files,truncated) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest,files=excluded.files,truncated=excluded.truncated WHERE digest<>excluded.digest').bind(m.id,m.digest,m.files,m.truncated))));
      const statements=updates.flatMap(r=>[db.prepare(titleOnly?upsert.replace('details=excluded.details','details=titles.details'):upsert).bind(r.id,r.kind,r.title,r.year,r.count,r.hits,r.added,titleOnly?'{}':r.details,r.digest,now),latestStatement(db,r)].filter(Boolean));
      if(missing.length)statements.push(db.prepare(`DELETE FROM sync_missing WHERE id IN (${missing.map(()=>'?').join(',')})`).bind(...missing.map(r=>r.id)));
@@ -244,6 +258,25 @@ export async function route(req,env){
      if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles INDEXED BY popular ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
      return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ${admin?'':'AND '+discoverableSQL()} ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
    }
+   if(p==='/api/sync/directors/pending'&&req.method==='GET'&&!admin){
+     // Existing matched titles only, most prominent first. Empty verified arrays
+     // are complete too; no repeat fetches for films without director credits.
+     return json({items:(await db.prepare(`SELECT id,kind,title,year,digest,tmdb_id FROM titles INDEXED BY review WHERE status='matched' AND kind='movie' AND count>0 AND tmdb_id>0 AND json_type(meta,'$.directors') IS NULL AND ${discoverableSQL()} ORDER BY COALESCE(json_extract(meta,'$.votes'),0) DESC,checked,id LIMIT 20`).all()).results});
+   }
+   if(p==='/api/sync/directors'&&req.method==='POST'&&!admin){
+     const b=await body(req),credits=directorCredits(b.directors),mid=number(b.tmdb_id);
+     if(!MOVIE.test(b.id||'')||!mid||!/^[a-f0-9]{64}$/.test(b.digest||'')||!credits||b.directors.length>MAX_DIRECTORS||b.directors.length!==credits.length)return json({error:'Invalid director credits'},400);
+     const guard="id=? AND kind='movie' AND status='matched' AND count>0 AND tmdb_id=? AND digest=? AND json_type(meta,'$.directors') IS NULL";
+     const args=[b.id,mid,b.digest];
+     if(!await db.prepare(`SELECT id FROM titles WHERE ${guard}`).bind(...args).first())return json({ok:true,changed:0});
+     if(await storageFull(db))return json({error:'Storage safety threshold reached; review D1 size'},507);
+     const reservation=env.MOVIES?await reserve(db,32):null;if(env.MOVIES&&!reservation)return json({error:'Daily sync budget reserved'},423);
+     // Modify only the small card's credit field. Never rematch the film, alter
+     // a lock, rewrite genre mappings or replace compressed metadata.
+     const r=await db.prepare(`UPDATE titles SET meta=json_set(meta,'$.directors',json(?)) WHERE ${guard}`).bind(JSON.stringify(credits),...args).run();
+     const accounting=reservation?await settle(db,reservation,[r]):null;
+     return json({ok:true,changed:r.meta.changes,accounting:accounting||null});
+   }
    if((p==='/api/sync/metadata'||p==='/api/admin/metadata')&&req.method==='POST'){
      const b=await body(req);if(!ID.test(b.id)||!['matched','review','pending'].includes(b.status)||(!admin&&!/^[a-f0-9]{64}$/.test(b.digest||'')))return json({error:'Invalid metadata'},400);
      const mid=number(b.tmdb_id);if(b.status==='matched'&&!mid)return json({error:'TMDB ID required'},400);
@@ -268,7 +301,7 @@ export async function route(req,env){
      const ga=admin?[b.id]:[b.id,b.digest,...(priorityMatch?[mid]:[])];
      const current=await db.prepare(`SELECT id FROM titles WHERE ${guard}`).bind(...ga).first();if(!current){return json({ok:true,changed:0});}
      if(await storageFull(db)||(b.status==='matched'&&await storageFull(env.MOVIES)))return json({error:'Storage safety threshold reached; review D1 size'},507);
-     const reservation=await reserve(db,120);if(!reservation)return json({error:'Daily sync budget reserved'},423);
+     const reservation=await reserve(db,120+(b.id.startsWith('movie:')?4*MAX_DIRECTORS:0));if(!reservation)return json({error:'Daily sync budget reserved'},423);
      const extraResults=[];
      if(b.status==='matched'){
        const packed=await packMetadata(full);args[1]=JSON.stringify(packed.card);
@@ -281,6 +314,6 @@ export async function route(req,env){
  }
  return json({error:'Not found'},404);
 }
-export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/suggest'||p==='/api/awards'||p==='/api/collections'||p==='/api/releases'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
+export default {async fetch(req,env,ctx){const p=new URL(req.url).pathname;if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);try{const canCache=ctx&&globalThis.caches?.default&&req.method==='GET'&&!req.headers.has('Authorization')&&(p==='/api/titles'||p==='/api/suggest'||p==='/api/awards'||p==='/api/collections'||p==='/api/releases'||p==='/api/latest'||p.startsWith('/api/title/')||p.startsWith('/api/director/')||p.startsWith('/api/files/'));if(canCache){const cache=globalThis.caches.default,hit=await cache.match(req);if(hit)return hit;const response=await route(req,env);if(response.ok&&response.headers.get('cache-control')?.startsWith('public'))ctx.waitUntil(cache.put(req,response.clone()).catch(()=>{}));return response;}return await route(req,env);}catch(e){console.error('API error',e.name);return json({error:e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?'Invalid request':'Service temporarily unavailable'},e instanceof SyntaxError||e.message==='Invalid catalogue row'||e.message==='Payload too large'?400:503);}}};
 
 
