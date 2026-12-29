@@ -146,11 +146,27 @@ def exact_match(row,results):
     candidates={r['id']:r for r in results if r.get('id') and any(norm(r.get(k))==key for k in names) and str(r.get(date,'') or '')[:4]==str(year)}
     return next(iter(candidates)) if len(candidates)==1 else None
 
+def director_credits(crew):
+    # TMDB crew jobs identify actual directors, not producers or namesakes.
+    result=[];seen=set()
+    for person in crew:
+        ident=person.get('id');name=person.get('name')
+        if person.get('job')!='Director' or type(ident) is not int or not 0<ident<=2147483647 or not isinstance(name,str) or not name.strip() or ident in seen:continue
+        result.append({'id':ident,'name':name.strip()[:120]});seen.add(ident)
+        if len(result)==8:break
+    return result
+
+def get_director_credits(mid):
+    d=tmdb('movie/'+str(mid)+'/credits',language='en-US')
+    # Missing/malformed response is a retry, not a confirmed empty filmography.
+    if d.get('id')!=mid or not isinstance(d.get('crew'),list):raise TMDBRequestError('Invalid movie credits response')
+    return director_credits(d['crew'])
+
 def get_metadata(kind,mid):
     d=tmdb(('movie' if kind=='movie' else 'tv')+'/'+str(mid),append_to_response='credits,videos',language='en-US');crew=d.get('credits',{}).get('crew',[]);cast=d.get('credits',{}).get('cast',[]);videos=d.get('videos',{}).get('results',[])
     trailer=next((v.get('key') for v in videos if v.get('site')=='YouTube' and v.get('type')=='Trailer' and v.get('official')),None)
     anime=kind=='series' and 'JP' in (d.get('origin_country') or []) and any(g.get('id')==16 for g in d.get('genres',[]))
-    return {'tmdb_id':mid,'anime':anime,'status':'matched','meta':{'poster':d.get('poster_path'),'backdrop':d.get('backdrop_path'),'overview':d.get('overview'),'genres':[g['name'] for g in d.get('genres',[])],'runtime':d.get('runtime') or next(iter(d.get('episode_run_time') or [0]),0),'rating':d.get('vote_average'),'votes':d.get('vote_count'),'popularity':d.get('popularity'),'cast':[{'name':c.get('name'),'character':c.get('character'),'photo':c.get('profile_path')} for c in cast[:8]],'director':next((x.get('name') for x in crew if x.get('job')=='Director'),None),'trailer':trailer,'status':d.get('status')}}
+    return {'tmdb_id':mid,'anime':anime,'status':'matched','meta':{'poster':d.get('poster_path'),'backdrop':d.get('backdrop_path'),'overview':d.get('overview'),'genres':[g['name'] for g in d.get('genres',[])],'runtime':d.get('runtime') or next(iter(d.get('episode_run_time') or [0]),0),'rating':d.get('vote_average'),'votes':d.get('vote_count'),'popularity':d.get('popularity'),'cast':[{'name':c.get('name'),'character':c.get('character'),'photo':c.get('profile_path')} for c in cast[:8]],'director':next((x.get('name') for x in crew if x.get('job')=='Director'),None),**({'directors':director_credits(crew)} if kind=='movie' and isinstance(d.get('credits',{}).get('crew'),list) else {}),'trailer':trailer,'status':d.get('status')}}
 
 def enrich(limit):
     done=0
@@ -185,3 +201,4 @@ def main():
             finally:lock.close()
     if a.enrich:enrich(a.enrich)
 if __name__=='__main__':main()
+
