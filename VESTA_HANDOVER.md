@@ -89,3 +89,9 @@ Share the ChatGPT Vesta project invite-only with the new account if desired. Rec
 - Japanese New Wave, German Expressionism, Hong Kong New Wave, Venice Golden Lion and Berlin Golden Bear are in the bounded curated import/enrichment queue. The existing shared caps remain unchanged. Award year is distinct from theatrical release year.
 - Eight observed duplicate provider-ID pairs collapse in website discovery/search only while exact normalized identity evidence still holds. Both original detail/Telegram references remain reachable; no MongoDB repair or file deletion. Source reconciliation remains necessary. Other possible duplicates remain deliberately unmerged.
 - Director filmography remains next: use verified person IDs and a bounded incremental index; do not scan/decompress all metadata or expose a provider key.
+
+### 2026-12-29 — Catalogue-only director filmographies
+- Verified TMDB movie crew person IDs (up to eight unique credited directors) are captured on the ordinary enrichment run. Names are display only; same-name directors cannot merge.
+- Migration 0004 adds a sparse credit relation and insert/update/delete triggers; no existing-title scan or data rewrite. /api/director/:id joins only matched positive-count catalogue film rows, groups exact TMDB identity before stable year pagination, and never imports a provider filmography.
+- Old verified movie identities receive a guarded credits-only card patch in the normal priority lane, capped at 10% of the existing per-run attempt limit (max 10). It preserves compressed metadata, names, locks, TMDB identity, and genres. Successful empty credits are final; stale or already patched rows are free no-ops. No increase to daily write ceiling.
+- Legacy director names remain plain until a verified ID is available. Viewer requests use the local sparse relation rather than TMDB or a catalogue-wide metadata scan.
