@@ -308,3 +308,21 @@ test('award import identity check is authenticated and read-only',async()=>{
  assert.deepEqual(e.DB.sql.prepare('SELECT * FROM sync_budget').all(),before);
  assert.equal((await call(e,'sync/award-import-state',{entries:[{id:'bad',tmdb:238}]},token)).status,400);
 });
+
+test('cinema collections use exact year and explicit aliases; duplicate aliases are held',async()=>{
+ const e=env();
+ const film={...row,id:'movie:123456789a',title:'À bout de souffle',year:1960};
+ const wrong={...row,id:'movie:123456789b',title:'Breathless',year:1983};
+ await add(e,[film,wrong]);
+ const get=async()=> (await(await call(e,'collections?collection=french-new-wave')).json()).items.find(x=>x.title==='Breathless');
+ assert.equal((await get()).film.id,film.id);
+ await add(e,[{...row,id:'movie:123456789c',title:'Breathless',year:1960}]);
+ assert.equal((await get()).ambiguous,true);
+ assert.equal((await get()).film,null);
+ assert.equal((await call(e,'collections?collection=__proto__')).status,404);
+ const index=await(await call(e,'collections')).json();
+ assert.deepEqual(index.items.map(x=>[x.id,x.count]),[['french-new-wave',31],['italian-neorealism',19],['new-hollywood',36],['sight-and-sound',100]]);
+ const poll=await(await call(e,'collections?collection=sight-and-sound&page=1')).json();
+ assert.equal(poll.items[2].rank,21);assert.equal(poll.items[3].rank,21);
+ assert.equal(poll.items.length,18);
+});
