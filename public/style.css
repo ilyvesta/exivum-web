@@ -139,7 +139,7 @@ main:focus { outline: none; }
 .file-tools { margin-bottom: 12px; }
 .file-tools .field { flex: 0 1 200px; }
 .file-tools .field:has(input[type=search]) { flex: 1 1 200px; }
-.award-tabs { display: flex; gap: 8px; margin: 0 0 22px; }
+.award-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; }
 .award-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 30px; }
 .award-card { display: grid; grid-template-columns: 42px 42px minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); min-height: 84px; }
 .award-card .poster { width: 42px; height: 60px; }
