@@ -164,6 +164,18 @@ def enrich_priority(limit,directory=None):
             if (ident in seeds and verified_id(row,seeds)!=mid) or known_mids.get((row["kind"],mid),ident)!=ident:
                 seen.add(ident);counts["provider_conflicts"]+=1;continue
             attempt(row,"provider",expected_mid=mid)
+    # Small, budgeted legacy credit lane; no title import or full metadata rewrite.
+    # The same total enrichment limit includes these lookups, and priority
+    # releases/awards/provider matches have already been served.
+    if capabilities.get("directorFilmographies") and counts["attempted"]<limit:
+        for row in base.api("sync/directors/pending")["items"]:
+            if counts["attempted"]>=limit or counts["director_attempted"]>=min(10,cap(10)):break
+            if row["id"] in seen or type(row.get("tmdb_id")) is not int or row["tmdb_id"]<=0:continue
+            seen.add(row["id"])
+            credits=base.get_director_credits(row["tmdb_id"])
+            result=base.api("sync/directors",{"id":row["id"],"digest":row["digest"],"tmdb_id":row["tmdb_id"],"directors":credits})
+            changed=result.get("changed",0)
+            counts["attempted"]+=1;counts["written"]+=changed;counts["director_attempted"]+=1;counts["director_written"]+=changed
     # Reserve up to 10% of the remaining allowance for real local demand and
     # at most 5% for general recent titles. Unused award/provider slots go
     # back into the independently verified historical seed pool, not recency.
