@@ -113,7 +113,6 @@ function featureCarousel(items) {
     progress.append(button);
     return {button,fill};
   });
-  const pause=el('button',{class:'feature-arrow feature-pause','aria-label':paused?'Play slideshow':'Pause slideshow',onclick:()=>{paused=!paused;if(!paused)focused=false;last=0;pause.textContent=paused?'▶':'Ⅱ';pause.setAttribute('aria-label',paused?'Play slideshow':'Pause slideshow')}},paused?'▶':'Ⅱ');
   function paint(){
     for(let i=0;i<segments.length;i++){
       segments[i].fill.style.transform=`scaleX(${i<index?1:i===index?Math.min(1,elapsed/duration):0})`;
@@ -132,9 +131,7 @@ function featureCarousel(items) {
   }
   const advance=(delta,manual=true)=>select(index+delta,manual);
   holder.append(slide);
-  if(pool.length>1)holder.append(progress,el('div',{class:'feature-controls'},
-    el('button',{class:'feature-arrow','aria-label':'Previous featured title',onclick:()=>advance(-1)},'‹'),
-    pause,el('button',{class:'feature-arrow','aria-label':'Next featured title',onclick:()=>advance(1)},'›'),status));
+  if(pool.length>1)holder.append(progress,status);
   function tick(now){
     if(!holder.isConnected)return;
     const active=!paused&&!holding&&!focused&&visible&&!document.hidden;
@@ -155,7 +152,8 @@ function featureCarousel(items) {
     if(e.type==='pointercancel')return;
     const dx=e.clientX-g.x,dy=e.clientY-g.y;
     if(Math.abs(dx)>45&&Math.abs(dx)>1.5*Math.abs(dy)){swipedAt=performance.now();advance(dx<0?1:-1);return}
-    if(!g.interactive&&Math.abs(dx)<12&&Math.abs(dy)<12&&performance.now()-g.t<350){
+    if(performance.now()-g.t>=350){swipedAt=performance.now();return}
+    if(!g.interactive&&Math.abs(dx)<12&&Math.abs(dy)<12){
       const rect=holder.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width;
       if(x>=0&&x<=.35){swipedAt=performance.now();advance(-1)}
       else if(x>=.65&&x<=1){swipedAt=performance.now();advance(1)}
@@ -165,16 +163,17 @@ function featureCarousel(items) {
   holder.addEventListener('keydown',e=>{if(e.target===holder&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();advance(e.key==='ArrowLeft'?-1:1)}});
   holder.addEventListener('focusin',e=>{focused=e.target.matches(':focus-visible');last=0});
   holder.addEventListener('focusout',e=>{if(!holder.contains(e.relatedTarget)){focused=false;last=0}});
-  const visibility=()=>{last=0};
-  const preference=e=>{if(e.matches){paused=true;pause.textContent='▶';pause.setAttribute('aria-label','Play slideshow')}last=0};
+  const visibility=()=>{last=0;if(document.hidden){holding=false;gesture=null}};
+  const preference=e=>{paused=e.matches;last=0};
+  const blur=()=>{holding=false;gesture=null;last=0};
   holder.startFeature=()=>{
     if(pool.length<2)return;
-    window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);
+    window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);window.addEventListener('blur',blur);
     document.addEventListener('visibilitychange',visibility);motion.addEventListener('change',preference);
     const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;last=0},{threshold:.15}):null;
     observer?.observe(holder);
     frame=requestAnimationFrame(tick);
-    stopFeature=()=>{cancelAnimationFrame(frame);observer?.disconnect();window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);document.removeEventListener('visibilitychange',visibility);motion.removeEventListener('change',preference)};
+    stopFeature=()=>{cancelAnimationFrame(frame);observer?.disconnect();window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);window.removeEventListener('blur',blur);document.removeEventListener('visibilitychange',visibility);motion.removeEventListener('change',preference)};
   };
   draw();return holder;
 }
