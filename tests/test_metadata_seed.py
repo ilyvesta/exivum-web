@@ -77,3 +77,13 @@ class MetadataSeedTests(unittest.TestCase):
    self.assertEqual(r["award_attempted"],50)
    self.assertEqual(r["recent_attempted"],5)
 
+
+ def test_curated_and_awards_share_half_of_metadata_allowance(self):
+  awards=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":2020,"digest":"x"} for i in range(1,60)]
+  cinema=[{"id":"movie:"+str(i).zfill(10),"kind":"movie","title":str(i),"year":1960,"digest":"x"} for i in range(100,160)]
+  def api(path,*args):
+   return {"cinemaCollections":True} if path=="health" else {"items":[]}
+  with patch.object(m,"_award_rows",return_value=iter(awards)),patch.object(m,"_cinema_rows",return_value=iter(cinema)),patch.object(m.base,"api",side_effect=api),patch.object(m,"enrich_one",return_value=(True,True)):
+   r=m.enrich_priority(50)
+   self.assertEqual(r["award_attempted"]+r["cinema_attempted"],25)
+   self.assertGreater(r["cinema_attempted"],0)
