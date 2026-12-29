@@ -149,7 +149,7 @@ with sync_playwright() as p:
         page.get_by_role('button',name='Menu',exact=True).click()
         page.get_by_role('link',name='Discover',exact=True).click()
         expect(page.get_by_role('heading',name='Discover',exact=True)).to_be_visible()
-        expect(page.locator('.collection-tile')).to_have_count(4)
+        expect(page.locator('.collection-tile')).to_have_count(7)
         no_overflow(page,'discover')
         page.get_by_role('link',name=re.compile('French New Wave')).click()
         expect(page.get_by_role('heading',name='French New Wave',exact=True)).to_be_visible()

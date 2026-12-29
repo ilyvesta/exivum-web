@@ -195,18 +195,20 @@ async function home() {
     ...['verified=1','kind=anime&sort=popular&verified=1','kind=movie&sort=popular&verified=1','kind=series&sort=popular&verified=1'].map(q=>api('titles?'+q)),
     api('releases').catch(()=>({movies:[],episodes:[],popularMovies:[],popularSeries:[]}))
   ]);
-  const popularMovies=popMovies.items, popularSeries=popSeries.items;
+  const weeklyMovies=feed.weeklyMovies||[],weeklySeries=(feed.weeklySeries||[]).filter(r=>!r.anime),weeklyAnime=(feed.weeklySeries||[]).filter(r=>r.anime);
+  const popularMovies=mergeRanked(weeklyMovies,popMovies.items), popularSeries=mergeRanked(feed.weeklySeries||[],popSeries.items);
   const pool=mergeRanked(popularMovies,popularSeries);
   const withArt=rows=>rows.filter(r=>r.meta?.backdrop), recentFilms=withArt(feed.movies||[]), series=withArt(popularSeries.filter(r=>!r.anime)), ani=withArt(mergeRanked(popularSeries.filter(r=>r.anime),anime.items)), movies=withArt(popularMovies);
   const chosen=mergeRanked(recentFilms.slice(0,2),series.slice(0,1),ani.slice(0,1),movies.filter(r=>!recentFilms.slice(0,2).some(x=>x.id===r.id)).slice(0,1));
   const featured=mergeRanked(chosen,recentFilms,movies,series,ani,feed.movies||[],popularMovies,popularSeries);
   const episodes=(feed.episodes||[]).slice(0,12), releases=(feed.movies||[]).slice(0,18);
   // Avoid repeating recent entries again in the lower discovery collections.
-  const seen=new Set([...episodes,...releases].map(r=>r.id));
-  const distinct=rows=>rows.filter(r=>!seen.has(r.id));
-  const movieRail=distinct(popularMovies).slice(0,18); movieRail.forEach(r=>seen.add(r.id));
-  const seriesRail=distinct(popularSeries.filter(r=>!r.anime)).slice(0,18); seriesRail.forEach(r=>seen.add(r.id));
-  const animeRail=distinct(mergeRanked(popularSeries.filter(r=>r.anime),anime.items)).slice(0,18); animeRail.forEach(r=>seen.add(r.id));
+  const displayKey=r=>r.status==='matched'&&r.tmdb_id?r.kind+':tmdb:'+r.tmdb_id:r.id;
+  const seen=new Set([...episodes,...releases].map(displayKey));
+  const distinct=rows=>rows.filter(r=>!seen.has(displayKey(r)));
+  const movieRail=distinct(weeklyMovies.length?weeklyMovies:popularMovies).slice(0,18); movieRail.forEach(r=>seen.add(displayKey(r)));
+  const seriesRail=distinct(weeklySeries.length?weeklySeries:popularSeries.filter(r=>!r.anime)).slice(0,18); seriesRail.forEach(r=>seen.add(displayKey(r)));
+  const animeRail=distinct(weeklyAnime.length?weeklyAnime:mergeRanked(popularSeries.filter(r=>r.anime),anime.items)).slice(0,18); animeRail.forEach(r=>seen.add(displayKey(r)));
   const newItems=distinct(recent.items.filter(r=>r.status==='matched'&&r.meta?.poster)).slice(0,18);
   const awards = el('section',{class:'section'},el('div',{class:'section-head'},el('h2',{},'Explore cinema'),moreLink('/discover','collections')),el('div',{class:'award-links'},
     link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link'),link('/discover/french-new-wave','French New Wave','award-link'),link('/discover/sight-and-sound','Sight & Sound Top 100','award-link')));
@@ -216,9 +218,9 @@ async function home() {
     pool.some(r=>r.meta?.genres?.length)?el('div',{class:'genre-discovery'},el('h2',{},'Browse by genre'),el('div',{class:'chips'},GENRES.map(g=>link('/browse/all?'+new URLSearchParams({genre:g}),g,'filter-chip')))):null);
   return [featureCarousel(featured),episodeSection(episodes),
     section('New film releases',releases,'/new-releases',true,{kind:'movie',released:true}),
-    section('Popular movies',movieRail,'/browse/movie?sort=popular',true,{kind:'movie'}),
-    section('Popular series',seriesRail,'/browse/series?sort=popular',true,{kind:'series'}),
-    awards,section('Anime',animeRail,'/browse/anime?sort=popular',true,{kind:'anime'}),
+    section(weeklyMovies.length?'Trending movies this week':'Popular movies',movieRail,'/browse/movie?sort='+(weeklyMovies.length?'weekly':'popular'),true,{kind:'movie'}),
+    section(weeklySeries.length?'Trending series this week':'Popular series',seriesRail,'/browse/series?sort='+(weeklySeries.length?'weekly':'popular'),true,{kind:'series'}),
+    awards,section(weeklyAnime.length?'Trending anime this week':'Anime',animeRail,'/browse/anime?sort='+(weeklyAnime.length?'weekly':'popular'),true,{kind:'anime'}),
     newItems.length?section('New to Exivum Catalogue',newItems,'/browse/all?sort=recent&verified=1',true):link('/browse/all?sort=recent&verified=1','New to Exivum Catalogue','text-link'),discovery];
 }
 
@@ -226,7 +228,7 @@ async function browse(url) {
   const kind=url.pathname.split('/')[2]||'all', q=url.searchParams.get('q')||'', sort=url.searchParams.get('sort')||'recent', year=url.searchParams.get('year')||'', genre=url.searchParams.get('genre')||'', decade=url.searchParams.get('decade')||'', verified=url.searchParams.get('verified')==='1'?'1':'', page=Math.min(100,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0));
   const params=new URLSearchParams({kind,q,sort,year,genre,decade,verified,page}), data=await api('titles?'+params);
   const filter=el('form',{class:'filters'},
-    field('Sort by',el('select',{name:'sort'},el('option',{value:'recent'},'Recently added'),el('option',{value:'popular'},'Most popular'))),
+    field('Sort by',el('select',{name:'sort'},el('option',{value:'recent'},'Recently added'),el('option',{value:'popular'},'Most popular'),el('option',{value:'weekly'},'Trending this week'))),
     field('Genre',el('select',{name:'genre'},el('option',{value:''},'All genres'),GENRES.map(g=>el('option',{value:g},g)))),
     field('Decade',el('select',{name:'decade'},el('option',{value:''},'All decades'),[2020,2010,2000,1990,1980,1970,1960,1950,1940,1930,1920].map(n=>el('option',{value:n},n+'s')))),
     field('Release year',el('input',{name:'year',type:'number',min:1870,max:2200,value:year,placeholder:'Any year'})),
@@ -237,7 +239,7 @@ async function browse(url) {
   filter.elements.year.addEventListener('input',()=>{if(filter.elements.year.value)filter.elements.decade.value=''});
   filter.elements.decade.addEventListener('change',()=>{if(filter.elements.decade.value)filter.elements.year.value=''});
   const next=n=>url.pathname+'?'+new URLSearchParams({q,sort,year,genre,decade,verified,page:n});
-  const title=q?'Search results for “'+q+'”':verified?'New to Exivum Catalogue':({movie:'Movies',series:'Series',anime:'Anime'}[kind]||'Explore');
+  const title=q?'Search results for “'+q+'”':sort==='weekly'?'Trending this week':verified?'New to Exivum Catalogue':({movie:'Movies',series:'Series',anime:'Anime'}[kind]||'Explore');
   const reset=(q||year||genre||decade||verified)?link(url.pathname,'Clear filters','text-link'):null;
   return [pageTitle(title,reset),filter,data.items.length?cardGrid(data.items,{kind}):empty('No matching titles.',link('/browse/'+kind,'Browse all','button secondary')),
     pager(page,data.more&&page<100,next)];
@@ -275,7 +277,8 @@ async function detail(id) {
   if(r.kind!=='movie'&&!hasChoices&&d.latest)panel=seriesPanel(el,r,{includeAll:false});
   let related=[];
   if(m.genres?.length){try{const data=await api('titles?'+new URLSearchParams({kind:r.kind,genre:m.genres[0],sort:'popular'}));related=data.items.filter(x=>x.id!==r.id).slice(0,12)}catch{}}
-  return [hero,panel,m.cast?.length?el('section',{class:'section'},el('h2',{},'Cast'),el('div',{class:'cast'},m.cast.map(c=>el('div',{class:'cast-person'},poster(c,c.photo),el('h3',{},c.name),c.character?el('p',{},c.character):null)))):null,
+  const alternatePanel=r.alternates?.length?el('section',{class:'section'},el('h2',{},'More versions'),el('div',{class:'chips'},r.alternates.map(a=>telegram(tg(a),'More downloads','button secondary')))):null;
+  return [hero,panel,alternatePanel,m.cast?.length?el('section',{class:'section'},el('h2',{},'Cast'),el('div',{class:'cast'},m.cast.map(c=>el('div',{class:'cast-person'},poster(c,c.photo),el('h3',{},c.name),c.character?el('p',{},c.character):null)))):null,
     section('More like this',related,null,true,{kind:r.kind}),
     r.tmdb_id?link('https://www.themoviedb.org/'+(r.kind==='movie'?'movie':'tv')+'/'+r.tmdb_id,'View on TMDB ↗','text-link attribution',{target:'_blank',rel:'noopener'}):null];
 }
@@ -290,7 +293,7 @@ async function awardsPage(url) {
   const target=p=>'/awards/'+collection+'?page='+p;
   const tab=(c,label)=>link('/awards/'+c,label,'filter-chip'+(collection===c?' active':''),{'aria-current':collection===c?'page':null});
   return [pageTitle(d.title,link(d.source,'Official award history ↗','text-link',{target:'_blank',rel:'noopener noreferrer'})),
-    el('nav',{class:'award-tabs','aria-label':'Award collections'},tab('best-picture','Best Picture'),tab('cannes','Cannes')),
+    el('nav',{class:'award-tabs','aria-label':'Award collections'},tab('best-picture','Best Picture'),tab('cannes','Cannes'),tab('venice','Venice'),tab('berlin','Berlin')),
     d.catalogueAvailable===false?el('p',{class:'notice',role:'status'},'Film links are temporarily unavailable. Award history is still available.'):null,
     el('p',{class:'sr'},d.description),el('div',{class:'award-list'},cards),pager(page,d.more,target)];
 }
@@ -303,7 +306,7 @@ async function discoverPage(url) {
       el('div',{class:'collection-copy'},el('h2',{},c.title),el('p',{class:'collection-period'},c.period+' · '+c.count+' films'),el('p',{},c.description))));
     return [pageTitle('Discover'),el('section',{class:'collection-grid','aria-label':'Cinema collections'},cards),
       el('section',{class:'section'},el('h2',{},'Awards'),el('div',{class:'award-links'},
-        link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link')))];
+        link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link'),link('/awards/venice','Venice Golden Lion winners','award-link'),link('/awards/berlin','Berlin Golden Bear winners','award-link')))];
   }
   const page=Math.min(20,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0)),d=await api('collections?'+new URLSearchParams({collection,page}));
   const ranked=collection==='sight-and-sound';

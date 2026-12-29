@@ -1,6 +1,7 @@
 import {rankPopular} from './popularity.mjs';
 import {collections,matchingAward,awardKey} from './awards.mjs';
 import {cinemaCollections} from './cinema.mjs';
+import {collapseDisplay,alternateVersions} from './duplicate-display.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
 import {verifiedSeriesPending} from './verified-series.mjs';
@@ -40,25 +41,26 @@ async function cinemaLookup(db,entries){
  });
  let results=[],catalogueAvailable=true;
  try{if(statements.length)results=await db.batch(statements)}catch{catalogueAvailable=false;}
- const items=entries.map((e,i)=>{
+ const items=await Promise.all(entries.map(async(e,i)=>{
    const candidates=results[i]?.results||[],keys=new Set([e.title,...e.aliases].map(awardKey));
    const exact=candidates.filter(r=>Number(r.year)===e.year&&keys.has(awardKey(r.title)));
-   const ambiguous=candidates.length>=30||exact.length>1;
-   return {...e,ambiguous,film:!ambiguous&&exact.length===1?listRow(exact[0]):null};
- });
+   const unique=await collapseDisplay(db,exact,fields);const ambiguous=candidates.length>=30||unique.length>1;
+   return {...e,ambiguous,film:!ambiguous&&unique.length===1?listRow(unique[0]):null};
+ }));
  return {items,catalogueAvailable};
 }
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.6.0',cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.7.0',weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p==='/api/releases'&&req.method==='GET'){return json(await readFeed(db,now,fields,listRow),200,true);}
  if(p==='/api/awards'&&req.method==='GET'){
    const name=u.searchParams.get('collection')||'',c=Object.hasOwn(collections,name)?collections[name]:null;if(!c)return json({error:'Not found'},404);
    const page=Math.min(20,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0)),size=18,entries=c.entries.slice(page*size,(page+1)*size);
+   if(name==='venice'||name==='berlin'){const result=await cinemaLookup(db,entries);return json({title:c.title,description:c.description,source:c.source,...result,more:(page+1)*size<c.entries.length},200,result.catalogueAvailable);}
    const statements=entries.map(e=>db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE kind='movie' AND year=? AND count>0 AND id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 200) AND ${discoverableSQL()} LIMIT 30`).bind(e.year,searchQuery(e.title)));
    let results=[],catalogueAvailable=true;
    try{if(statements.length)results=await db.batch(statements)}catch(e){catalogueAvailable=false;console.warn('Award catalogue lookup unavailable');}
-   return json({title:c.title,description:c.description,source:c.source,catalogueAvailable,items:entries.map((e,i)=>{const candidates=results[i]?.results||[];const ambiguous=candidates.length>=30||candidates.filter(r=>Number(r.year)===e.year&&awardKey(r.title)===awardKey(e.title)).length>1;const r=ambiguous?null:matchingAward(e,candidates);return {...e,ambiguous,film:r?listRow(r):null}}),more:(page+1)*size<c.entries.length},200,catalogueAvailable);
+   return json({title:c.title,description:c.description,source:c.source,catalogueAvailable,items:await Promise.all(entries.map(async(e,i)=>{const candidates=results[i]?.results||[];const exact=candidates.filter(r=>Number(r.year)===e.year&&awardKey(r.title)===awardKey(e.title));const unique=await collapseDisplay(db,exact,fields);const ambiguous=candidates.length>=30||unique.length>1;const r=ambiguous?null:matchingAward(e,unique);return {...e,ambiguous,film:r?listRow(r):null}})),more:(page+1)*size<c.entries.length},200,catalogueAvailable);
  }
  if(p==='/api/collections'&&req.method==='GET'){
    const name=u.searchParams.get('collection');
@@ -82,7 +84,7 @@ export async function route(req,env){
    // FTS bounds the candidate set. Exact title and leading title-prefix matches
    // take precedence over catalogue hits; suspicious names remain out of suggestions.
    const rows=(await db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY CASE WHEN lower(title)=lower(?) THEN 0 WHEN instr(lower(title),lower(?))=1 THEN 1 ELSE 2 END,hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
-   return json({items:rows.map(listRow)},200,true);
+   return json({items:(await collapseDisplay(db,rows,fields)).map(listRow)},200,true);
  }
  if(p==='/api/titles'&&req.method==='GET'){
    const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
@@ -90,6 +92,13 @@ export async function route(req,env){
    if(kind==='anime')where.push('anime=1');else if(['movie','series'].includes(kind)){where.push('kind=?');args.push(kind);}
    const year=Number(u.searchParams.get('year')),decade=Number(u.searchParams.get('decade'));if(Number.isInteger(year)&&year>=1870&&year<=2200){where.push('year=?');args.push(year);}else if(Number.isInteger(decade)&&decade>=1870&&decade<=2190&&decade%10===0){where.push('year BETWEEN ? AND ?');args.push(decade,decade+9);}
    const genre=(u.searchParams.get('genre')||'').slice(0,60);
+   if(u.searchParams.get('sort')==='weekly'){
+     const feed=await readFeed(db,now,fields,listRow);
+     const raw=(u.searchParams.get('q')||'').trim().toLowerCase();
+     const rows=(kind==='movie'?feed.weeklyMovies:kind==='series'?feed.weeklySeries:kind==='anime'?feed.weeklySeries.filter(r=>r.anime):[...feed.weeklyMovies,...feed.weeklySeries].sort((a,b)=>a.weekRank-b.weekRank))
+       .filter(r=>(!raw||r.title.toLowerCase().includes(raw))&&(!year||r.year===year)&&(!decade||r.year>=decade&&r.year<=decade+9)&&(!genre||r.meta?.genres?.includes(genre)));
+     return json({items:rows.slice(page*24,page*24+24),more:rows.length>(page+1)*24},200,true);
+   }
    // The unfiltered popular destination is editorial discovery, not a raw
    // upload or hit counter. Search and filtered catalogue browsing keep their
    // original behaviour. Match/art evidence is mandatory for this rail.
@@ -98,7 +107,7 @@ export async function route(req,env){
      const rows=(await db.prepare(`SELECT ${fields},hits FROM titles INDEXED BY pending_recent WHERE status='matched' AND count>0 AND tmdb_id>0 AND json_extract(meta,'$.poster') IS NOT NULL AND ${condition} AND ${discoverableSQL()} ORDER BY added DESC,id LIMIT 6000`).bind(...(kind==='anime'?[]:[kind])).all()).results;
      const feed=await readFeed(db,now,fields,listRow);
      const current=kind==='movie'?feed.popularMovies:feed.popularSeries;
-     const ranked=rankPopular(rows,current),start=page*24;
+     const ranked=await collapseDisplay(db,rankPopular(rows,current),fields+',hits'),start=page*24;
      const items=ranked.slice(start,start+25);
      // Popular discovery is verified-first. The ordinary catalogue route
      // still exposes clean unverified titles after the curated pool.
@@ -106,13 +115,13 @@ export async function route(req,env){
        const fallback=(await db.prepare(`SELECT ${fields} FROM titles WHERE ${condition} AND ${discoverableSQL()} AND NOT (status='matched' AND count>0 AND COALESCE(tmdb_id,0)>0 AND json_extract(meta,'$.poster') IS NOT NULL) ORDER BY hits DESC,id LIMIT ? OFFSET ?`).bind(...(kind==='anime'?[]:[kind]),25-items.length,Math.max(0,start-ranked.length)).all()).results;
        items.push(...fallback);
      }
-     return json({items:items.slice(0,24).map(listRow),more:items.length>24},200,true);
+     return json({items:(await collapseDisplay(db,items,fields)).slice(0,24).map(listRow),more:items.length>24},200,true);
    }
 
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
    if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
-   const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),page*24).all()).results;return json({items:rows.slice(0,24).map(listRow),more:rows.length>24},200,true);
+   const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),page*24).all()).results;return json({items:(await collapseDisplay(db,rows,fields)).slice(0,24).map(listRow),more:rows.length>24},200,true);
  }
  if(p==='/api/latest'&&req.method==='GET'){
    const rows=(await db.prepare(`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')},l.season AS latest_season,l.episode AS latest_episode,l.stamp AS latest_stamp FROM series_latest l JOIN titles t ON t.id=l.id WHERE l.stamp>=? AND ${discoverableSQL('t.')} AND (json_extract(t.meta,'$.status') IS NULL OR json_extract(t.meta,'$.status') NOT IN ('Ended','Canceled')) ORDER BY l.stamp DESC,l.id LIMIT 24`).bind(now-30*86400).all()).results;
@@ -127,7 +136,7 @@ export async function route(req,env){
  }
  if(p.startsWith('/api/title/')&&req.method==='GET'){
    const id=decodeURIComponent(p.slice(11));if(!ID.test(id))return json({error:'Not found'},404);
-   const r=await db.prepare('SELECT '+fields+',details FROM titles WHERE id=?').bind(id).first();if(!r)return json({error:'Not found'},404);const out=publicRow(r);if(env.MOVIES&&out.meta?.extra){try{const e=await env.MOVIES.prepare('SELECT payload FROM title_extra WHERE id=? AND version=?').bind(id,out.meta.extra).first();if(e)Object.assign(out.meta,await unpackMetadata(e.payload));}catch{console.warn('Extended metadata unavailable');}}delete out.meta.extra;return json({...out,seasonLinks:env.SERIES_WEB_LINKS==='yes'},200,true);
+   const r=await db.prepare('SELECT '+fields+',details FROM titles WHERE id=?').bind(id).first();if(!r)return json({error:'Not found'},404);const out=publicRow(r);if(env.MOVIES&&out.meta?.extra){try{const e=await env.MOVIES.prepare('SELECT payload FROM title_extra WHERE id=? AND version=?').bind(id,out.meta.extra).first();if(e)Object.assign(out.meta,await unpackMetadata(e.payload));}catch{console.warn('Extended metadata unavailable');}}delete out.meta.extra;const alternates=await alternateVersions(db,r,fields);return json({...out,alternates,seasonLinks:env.SERIES_WEB_LINKS==='yes'},200,true);
  }
  if(p.startsWith('/api/sync/')||p.startsWith('/api/admin/')){
    const admin=p.startsWith('/api/admin/');if(!await auth(req,env,admin?'ADMIN_TOKEN':'SYNC_TOKEN'))return json({error:'Unauthorized'},401);

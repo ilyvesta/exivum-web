@@ -1,5 +1,6 @@
 import {MOVIE,SERIES,reserve,settle} from './v2.mjs';
 import {discoverableSQL} from './catalogue-quality.mjs';
+import {collapseDisplay} from './duplicate-display.mjs';
 export const MAX_AGE=86400;
 const maxEntries=80;
 const day=n=>new Date((n+3600)*1000).toISOString().slice(0,10);
@@ -11,6 +12,7 @@ export function validateFeed(body,now){
  for(const e of entries){
   if(!e||!pattern.test(e.id)||typeof e.title!=='string'||!e.title.trim()||e.title.length>240||!(e.year===null||Number.isInteger(e.year)&&e.year>=1870&&e.year<=2200)||!Number.isSafeInteger(e.tmdb)||e.tmdb<=0||typeof e.popularity!=='number'||!Number.isFinite(e.popularity)||e.popularity<0||e.popularity>1e9||typeof e.trending!=='boolean')return null;
   const r={id:e.id,title:e.title,year:e.year,tmdb:e.tmdb,popularity:e.popularity,trending:e.trending};
+  if(e.weekRank!=null){if(!Number.isSafeInteger(e.weekRank)||e.weekRank<1||e.weekRank>20)return null;r.weekRank=e.weekRank;}
   if(e.released!==null){
    if(!validDay(e.released)||e.released>day(now)||e.released<day(now-(source==='movie'?14:7)*86400))return null;
    r.released=e.released;
@@ -33,7 +35,7 @@ export async function writeFeed(db,data){
 }
 export async function readFeed(db,now,fields,listRow){
  const snapshots=(await db.prepare('SELECT source,fetched,payload FROM release_snapshots WHERE fetched>=? AND fetched<=?').bind(now-MAX_AGE,now).all()).results;
- const result={movies:[],episodes:[],popularMovies:[],popularSeries:[],fetched:{}};
+ const result={movies:[],episodes:[],popularMovies:[],popularSeries:[],weeklyMovies:[],weeklySeries:[],fetched:{}};
  for(const s of snapshots){
   const entries=JSON.parse(s.payload).slice(0,maxEntries);
   result.fetched[s.source]=s.fetched;
@@ -43,10 +45,14 @@ export async function readFeed(db,now,fields,listRow){
   // Reject changed or conflicting identities. A pending TMDB match can still
   // participate if its exact local title/year agrees with the bot snapshot.
   const verified=entries.flatMap(e=>{const r=by.get(e.id);return r&&r.title===e.title&&r.year===e.year&&(r.tmdb_id===null||r.tmdb_id===e.tmdb)?[{e,r}]:[]});
-  const popular=verified.slice().sort((a,b)=>Number(b.e.trending)-Number(a.e.trending)||b.e.popularity-a.e.popularity||a.e.id.localeCompare(b.e.id)).slice(0,24).map(({r})=>listRow(r));
+  const popular=(await collapseDisplay(db,verified.slice().sort((a,b)=>Number(b.e.trending)-Number(a.e.trending)||b.e.popularity-a.e.popularity||a.e.id.localeCompare(b.e.id)).map(({r})=>r),fields)).slice(0,24).map(listRow);
   const recent=verified.filter(({e})=>e.released&&e.released<=day(now)&&e.released>=day(now-(s.source==='movie'?14:7)*86400)).sort((a,b)=>b.e.released.localeCompare(a.e.released)||(s.source==='series'?Number(b.e.trending)-Number(a.e.trending):0)||b.e.popularity-a.e.popularity||a.e.id.localeCompare(b.e.id)).slice(0,24).map(({e,r})=>({...listRow(r),releaseDate:e.released,...(s.source==='series'?{latest:{season:e.season,episode:e.episode,date:e.released}}:{})}));
-  if(s.source==='movie'){result.movies=recent;result.popularMovies=popular}
-  else{result.episodes=recent;result.popularSeries=popular}
+  // A daily trending flag or a historical vote count is never a weekly rank.
+  const weekly=verified.filter(({e,r})=>Number.isSafeInteger(e.weekRank)&&e.weekRank>=1&&e.weekRank<=20&&r.status==='matched'&&r.tmdb_id===e.tmdb&&listRow(r).meta?.poster)
+    .sort((a,b)=>a.e.weekRank-b.e.weekRank||b.r.count-a.r.count||a.e.id.localeCompare(b.e.id));
+  const seen=new Set(),weeklyRows=(await collapseDisplay(db,weekly.filter(({e,r})=>{const key=r.kind+":"+e.tmdb;if(seen.has(key))return false;seen.add(key);return true}).map(({e,r})=>({...r,weekRank:e.weekRank})),fields)).map(r=>({...listRow(r),weekRank:r.weekRank}));
+  if(s.source==='movie'){result.movies=recent;result.popularMovies=popular;result.weeklyMovies=weeklyRows}
+  else{result.episodes=recent;result.popularSeries=popular;result.weeklySeries=weeklyRows}
  }
  return result;
 }

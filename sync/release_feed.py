@@ -29,6 +29,10 @@ def score(r):
 def trending(r):
     return any(type(n) is int and 1<=n<=20 for n in (r.get('trending') or {}).values())
 
+def week_rank(r):
+    rank=(r.get("trending") or {}).get("week")
+    return rank if type(rank) is int and 1<=rank<=20 else None
+
 def fresh(data,now):
     ts=data.get('fetched_at',0) if isinstance(data,dict) else 0
     return isinstance(ts,(float,int)) and math.isfinite(ts) and data.get('schema')==1 and 0<=now-ts<=MAX_AGE
@@ -36,7 +40,7 @@ def fresh(data,now):
 def candidate(kind,key,row,released=None,**extra):
     ident=kind+':'+str(key or '')
     if not base.ID.fullmatch(ident) or type(row.get('tmdb')) is not int or row['tmdb']<=0:return None
-    return {'id':ident,'tmdb':row['tmdb'],'popularity':score(row),'trending':trending(row),'released':released.isoformat() if released else None,**extra}
+    return {'id':ident,'tmdb':row['tmdb'],'popularity':score(row),'trending':trending(row),'weekRank':week_rank(row),'released':released.isoformat() if released else None,**extra}
 
 def movie_candidates(data,today):
     out=[]
@@ -91,7 +95,12 @@ def verified_entries(parts,kind,candidates):
         out.append({**by_id[ident][0],'title':r['title'],'year':r['year']})
     # Reserve capacity for real dated releases before filling with currently popular titles.
     out.sort(key=lambda r:(r['released'] is None,not r['trending'],-r['popularity'],r['id']))
-    return out[:MAX_ENTRIES]
+    weekly=sorted((r for r in out if r.get('weekRank')),key=lambda r:(r['weekRank'],r['id']))
+    chosen=out[:MAX_ENTRIES-len(weekly)]
+    seen={r['id'] for r in chosen}
+    chosen.extend(r for r in weekly if r['id'] not in seen)
+    seen={r['id'] for r in chosen}
+    return (chosen+[r for r in out if r['id'] not in seen])[:MAX_ENTRIES]
 
 def refresh(kind):
     parts=base.connect(kind)

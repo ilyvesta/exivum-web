@@ -200,9 +200,81 @@ const sight=parse(`
 95|1956|A Man Escaped|Un condamné à mort s'est échappé
 95|1968|Once Upon a Time in the West
 `,true);
+const japanese=parse(`
+1956|Crazed Fruit
+1960|Cruel Story of Youth
+1960|Night and Fog in Japan
+1960|The Sun's Burial
+1961|Pigs and Battleships
+1962|Pitfall|The Pitfall
+1963|The Insect Woman
+1964|Woman in the Dunes|Woman of the Dunes
+1964|Pale Flower
+1965|Pleasures of the Flesh
+1966|The Face of Another
+1966|Violence at Noon
+1966|The Pornographers
+1967|Japanese Summer: Double Suicide
+1968|Death by Hanging
+1968|Profound Desires of the Gods
+1969|Funeral Parade of Roses
+1969|Eros + Massacre
+1969|Double Suicide
+1970|Heroic Purgatory
+1970|The Man Who Left His Will on Film
+1971|Throw Away Your Books, Rally in the Streets
+1971|The Ceremony
+`);
+const german=parse(`
+1920|The Cabinet of Dr. Caligari|The Cabinet of Doctor Caligari
+1920|The Golem: How He Came into the World|The Golem
+1920|Genuine
+1921|Destiny|Der müde Tod
+1921|The Haunted Castle
+1922|Nosferatu|Nosferatu: A Symphony of Horror
+1922|Dr. Mabuse the Gambler|Dr. Mabuse, the Gambler
+1923|Warning Shadows|Schatten
+1924|The Hands of Orlac|Orlacs Hände
+1924|Waxworks|Das Wachsfigurenkabinett
+1924|The Last Laugh|Der letzte Mann
+1924|Die Nibelungen: Siegfried|Siegfried
+1924|Die Nibelungen: Kriemhild's Revenge|Kriemhild's Revenge
+1926|Faust|Faust: A German Folk Legend
+1927|Metropolis
+1931|M
+`);
+const hongkong=parse(`
+1976|Jumping Ash
+1979|The Butterfly Murders
+1979|The Secret
+1979|Cops and Robbers
+1980|The Sword
+1980|Dangerous Encounters of the First Kind
+1980|The Spooky Bunch
+1981|Father and Son
+1981|Love Massacre
+1981|The Story of Woo Viet
+1982|Boat People
+1982|Nomad
+1983|Zu: Warriors from the Magic Mountain
+1983|Ah Ying
+1984|Homecoming
+1984|Shanghai Blues
+1985|The Illegal Immigrant
+1986|A Better Tomorrow
+1987|An Autumn's Tale
+1987|Final Victory
+1988|As Tears Go By
+1989|My Heart Is That Eternal Rose
+1990|Days of Being Wild
+1994|Chungking Express
+`);
 export const cinemaCollections={
  'french-new-wave':{title:'French New Wave',description:'A new generation of French directors reinvented cinema with restless cameras, personal stories and playful editing.',period:'1955–1969',entries:french,cover:[5,2,12]},
  'italian-neorealism':{title:'Italian Neorealism',description:'From wartime streets to postwar hardship, filmmakers turned their cameras toward everyday lives.',period:'1943–1960',entries:italian,cover:[4,1,12]},
  'new-hollywood':{title:'New Hollywood',description:'American filmmakers broke with studio conventions, exploring antiheroes, moral ambiguity and a changing society.',period:'1967–1980',entries:hollywood,cover:[28,14,20]},
+ 'japanese-new-wave':{title:'Japanese New Wave',description:'Radical filmmakers challenged social conventions and reinvented cinematic form.',period:'1956–1971',entries:japanese,cover:[7,16,14]},
+ 'german-expressionism':{title:'German Expressionism',description:'Shadow, distorted sets and psychological unease shaped a visual language that still resonates today.',period:'1920–1931',entries:german,cover:[0,5,14]},
+ 'hong-kong-new-wave':{title:'Hong Kong New Wave',description:'A generation of inventive filmmakers transformed Hong Kong cinema, with later echoes in the second wave.',period:'1976–1994',entries:hongkong,cover:[10,12,23]},
  'sight-and-sound':{title:'Sight & Sound Top 100',description:'The results of the 2022 international critics’ poll, including shared ranks.',period:'2022 critics’ poll',source:'https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time',entries:sight,cover:[0,1,4]}
 };

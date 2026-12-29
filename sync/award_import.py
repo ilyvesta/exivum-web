@@ -18,9 +18,12 @@ def _missing_pages(endpoint,collection):
             if not e.get('film') and not e.get('ambiguous'):yield e
         if not result.get('more'):break
 
-def missing_awards(include_cinema=False):
+def missing_awards(include_cinema=False,extended=False):
     seen=set()
     groups=[_missing_pages('awards',c) for c in ('best-picture','cannes')]
+    if extended:
+        groups.extend(_missing_pages('awards',c) for c in ('venice','berlin'))
+        groups.extend(_missing_pages('collections',c) for c in ('japanese-new-wave','german-expressionism','hong-kong-new-wave'))
     if include_cinema:
         groups.extend(_missing_pages('collections',c) for c in ('french-new-wave','italian-neorealism','new-hollywood','sight-and-sound'))
     # Round-robin collections, with the same shared limit and no extra reservations.
@@ -73,8 +76,8 @@ def candidates(parts,entries,seeds,limit):
         limit-=1
         if limit<=0:return
 
-def publish_awards(limit,directory,send_batch,include_cinema=False):
-    entries=list(missing_awards(include_cinema))
+def publish_awards(limit,directory,send_batch,include_cinema=False,extended=False):
+    entries=list(missing_awards(include_cinema,extended))
     if not entries:return
     seeds=read_seeds(directory)
     parts=base.connect('movie')

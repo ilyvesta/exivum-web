@@ -58,19 +58,19 @@ def enrich_one(row,seeds,release_id=None,review_id=None,expected_mid=None):
     time.sleep(.25)
     return bool(result.get("changed")),bool(mid)
 
-def _award_rows():
+def _award_rows(extended=False):
     """Use the same independently curated exact title/year matches as the awards pages."""
     for page in range(6):
-        for collection in ("best-picture","cannes"):
+        for collection in ("best-picture","cannes")+(("venice","berlin") if extended else ()):
             result=base.api(f"awards?collection={collection}&page={page}")
             if result.get("catalogueAvailable") is not True:continue
             ids=[r["film"]["id"] for r in result.get("items",[]) if r.get("film") and r["film"].get("status")=="pending"]
             if ids:
                 yield from base.api("sync/pending?"+urlencode([("id",i) for i in dict.fromkeys(ids)]))["items"]
 
-def _cinema_rows():
+def _cinema_rows(extended=False):
     for page in range(6):
-        for collection in ('french-new-wave','italian-neorealism','new-hollywood','sight-and-sound'):
+        for collection in ('french-new-wave','italian-neorealism','new-hollywood','sight-and-sound')+ (('japanese-new-wave','german-expressionism','hong-kong-new-wave') if extended else ()):
             result=base.api(f'collections?collection={collection}&page={page}')
             if result.get('catalogueAvailable') is not True:continue
             ids=[r['film']['id'] for r in result.get('items',[]) if r.get('film') and r['film'].get('status')=='pending']
@@ -150,7 +150,7 @@ def enrich_priority(limit,directory=None):
     capabilities=base.api("health") if counts["attempted"]<limit else {}
     if counts["attempted"]<limit:
         if capabilities.get("cinemaCollections"):
-            for award,cinema in zip_longest(_award_rows(),_cinema_rows()):
+            for award,cinema in zip_longest(_award_rows(capabilities.get("festivalCollections") is True),_cinema_rows(capabilities.get("extendedCinemaCollections") is True)):
                 for row,bucket in ((award,"award"),(cinema,"cinema")):
                     if row and counts["award_attempted"]+counts["cinema_attempted"]<cap(50):
                         attempt(row,bucket)

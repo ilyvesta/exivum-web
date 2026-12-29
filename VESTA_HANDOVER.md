@@ -83,3 +83,9 @@ Share the ChatGPT Vesta project invite-only with the new account if desired. Rec
 ### Cinema discovery collections
 - Discover contains original French New Wave (31), Italian Neorealism (19), New Hollywood (36), and the factual 2022 BFI Sight & Sound critics poll (100, ties retained; common release years). Source: https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time.
 - The collection API returns bounded title/year/explicit alias lookups; no speculative release-year changes. Unavailable or ambiguous links remain search links. The existing award import lane round-robins all six collections inside its existing 60-title limit; both curated and award enrichment share half of the existing metadata allowance. No schema migration, additional scheduled runs, or source writes.
+
+### 2026-12-29 — Weekly discovery, cinematic movements and festival winners
+- Fresh verified TMDB weekly ranks from the existing release snapshots drive Weekly discovery; legacy or stale data retains explicitly labelled Popular fallback. No extra scheduled refresh or quota increase.
+- Japanese New Wave, German Expressionism, Hong Kong New Wave, Venice Golden Lion and Berlin Golden Bear are in the bounded curated import/enrichment queue. The existing shared caps remain unchanged. Award year is distinct from theatrical release year.
+- Eight observed duplicate provider-ID pairs collapse in website discovery/search only while exact normalized identity evidence still holds. Both original detail/Telegram references remain reachable; no MongoDB repair or file deletion. Source reconciliation remains necessary. Other possible duplicates remain deliberately unmerged.
+- Director filmography remains next: use verified person IDs and a bounded incremental index; do not scan/decompress all metadata or expose a provider key.

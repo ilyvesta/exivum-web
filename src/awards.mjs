@@ -1,3 +1,4 @@
+import {festivalCollections} from './festival-awards.mjs';
 // Historical award facts; film release year and award year are separate.
 // Sources: https://awardsdatabase.oscars.org/?lang=en ; https://www.oscars.org/oscars/ceremonies/2026
 // https://www.festival-cannes.com/en/the-festival/the-palme-d-or/ ; https://gar-education-pfpart.afp.com/en/dossiers-documentaires/festival-de-cannes/les-palmes-dor-depuis-leur-creation
@@ -7,6 +8,7 @@ const parse=(s)=>s.split('\n').map(line=>line.split('|'));
 const best= parse(oscars).map(([y,title],i)=>({title,year:+y,awardYear:i===0?1929:i===1||i===2?1930:i===3?1931:i===4?1932:i===5?1934:+y+1,award:'Best Picture'}));
 // 1943 and 1944 ceremonies covered Mrs. Miniver and Casablanca respectively.
 export const collections={
+ ...festivalCollections,
  'best-picture':{title:'Best Picture winners',description:'Academy Award winners from 1929 to 2026.',source:'https://awardsdatabase.oscars.org/?lang=en',entries:best.map(r=>r.title==='Casablanca'?{...r,awardYear:1944}:r).reverse()},
  'cannes':{title:'Cannes top prize winners',description:'Palme d’Or and its Grand Prix predecessor, from 1955 to 2026.',source:'https://www.festival-cannes.com/en/the-festival/the-palme-d-or/',entries:parse(cannes).map(([awardYear,title,year])=>({title,year:+(year||awardYear),awardYear:+awardYear,award:+awardYear>=1964&&+awardYear<=1974?'Grand Prix':'Palme d’Or'})).reverse()}
 };
