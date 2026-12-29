@@ -127,6 +127,12 @@ with sync_playwright() as p:
         search.press('ArrowDown')
         search.press('Enter')
         expect(page.get_by_role('heading',name='Synthetic Cinema',exact=True)).to_be_visible()
+        page.get_by_role('link',name='Test Director',exact=True).click()
+        expect(page.get_by_role('heading',name='Test Director',exact=True)).to_be_visible()
+        expect(page.get_by_role('link',name=re.compile('Synthetic Cinema'))).to_be_visible()
+        page.go_back()
+        expect(page.get_by_role('heading',name='Synthetic Cinema',exact=True)).to_be_visible()
+
         page.get_by_role('button',name='Menu',exact=True).click()
         page.get_by_role('link',name='Movies',exact=True).click()
         expect(page.locator('#main-navigation')).to_be_hidden()
