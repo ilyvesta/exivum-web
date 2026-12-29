@@ -1,3 +1,4 @@
+import {rankPopular} from './popularity.mjs';
 import {collections,matchingAward} from './awards.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
@@ -10,7 +11,7 @@ const number=(x,max=2147483647)=>Number.isSafeInteger(x)&&x>=0&&x<=max?x:0;
 const arr=(x,n)=>Array.isArray(x)?x.slice(0,n):[];
 const paths=x=>typeof x==='string'&&imagePath.test(x)?x:null;
 export function metadata(m={}) {
-  return {poster:paths(m.poster),backdrop:paths(m.backdrop),overview:text(m.overview,2400),genres:arr(m.genres,12).map(x=>text(x,60)).filter(Boolean),runtime:number(m.runtime,2000),rating:typeof m.rating==='number'&&m.rating>=0&&m.rating<=10?m.rating:null,cast:arr(m.cast,8).map(x=>({name:text(x?.name,100),character:text(x?.character,120),photo:paths(x?.photo)})),director:text(m.director,120),status:text(m.status,40),trailer:typeof m.trailer==='string'&&/^[\w-]{11}$/.test(m.trailer)?m.trailer:null};
+  return {poster:paths(m.poster),backdrop:paths(m.backdrop),overview:text(m.overview,2400),genres:arr(m.genres,12).map(x=>text(x,60)).filter(Boolean),runtime:number(m.runtime,2000),votes:number(m.votes,100000000),popularity:typeof m.popularity==='number'&&Number.isFinite(m.popularity)&&m.popularity>=0?Math.min(m.popularity,100000000):0,rating:typeof m.rating==='number'&&m.rating>=0&&m.rating<=10?m.rating:null,cast:arr(m.cast,8).map(x=>({name:text(x?.name,100),character:text(x?.character,120),photo:paths(x?.photo)})),director:text(m.director,120),status:text(m.status,40),trailer:typeof m.trailer==='string'&&/^[\w-]{11}$/.test(m.trailer)?m.trailer:null};
 }
 export function cleanRow(r){
  if(!r||!ID.test(r.id)||typeof r.title!=='string'||!r.title.trim()||!/^[a-f0-9]{64}$/.test(r.digest)) throw Error('Invalid catalogue row');
@@ -31,7 +32,7 @@ const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.3.4',budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}return json({ok:true,version:'2.4.0',prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p==='/api/releases'&&req.method==='GET'){return json(await readFeed(db,now,fields,listRow),200,true);}
  if(p==='/api/awards'&&req.method==='GET'){
    const name=u.searchParams.get('collection')||'',c=Object.hasOwn(collections,name)?collections[name]:null;if(!c)return json({error:'Not found'},404);
@@ -55,6 +56,25 @@ export async function route(req,env){
    if(kind==='anime')where.push('anime=1');else if(['movie','series'].includes(kind)){where.push('kind=?');args.push(kind);}
    const year=Number(u.searchParams.get('year')),decade=Number(u.searchParams.get('decade'));if(Number.isInteger(year)&&year>=1870&&year<=2200){where.push('year=?');args.push(year);}else if(Number.isInteger(decade)&&decade>=1870&&decade<=2190&&decade%10===0){where.push('year BETWEEN ? AND ?');args.push(decade,decade+9);}
    const genre=(u.searchParams.get('genre')||'').slice(0,60);
+   // The unfiltered popular destination is editorial discovery, not a raw
+   // upload or hit counter. Search and filtered catalogue browsing keep their
+   // original behaviour. Match/art evidence is mandatory for this rail.
+   if(sort==='hits'&&!q&&!genre&&!u.searchParams.get('year')&&!u.searchParams.get('decade')&&['movie','series','anime'].includes(kind)){
+     const condition=kind==='anime'?'anime=1':"kind=?";
+     const rows=(await db.prepare(`SELECT ${fields},hits FROM titles INDEXED BY pending_recent WHERE status='matched' AND count>0 AND tmdb_id>0 AND json_extract(meta,'$.poster') IS NOT NULL AND ${condition} AND ${discoverableSQL()} ORDER BY added DESC,id LIMIT 6000`).bind(...(kind==='anime'?[]:[kind])).all()).results;
+     const feed=await readFeed(db,now,fields,listRow);
+     const current=kind==='movie'?feed.popularMovies:feed.popularSeries;
+     const ranked=rankPopular(rows,current),start=page*24;
+     const items=ranked.slice(start,start+25);
+     // Popular discovery is verified-first. The ordinary catalogue route
+     // still exposes clean unverified titles after the curated pool.
+     if(u.searchParams.get('verified')!=='1'&&items.length<25){
+       const fallback=(await db.prepare(`SELECT ${fields} FROM titles WHERE ${condition} AND ${discoverableSQL()} AND NOT (status='matched' AND count>0 AND COALESCE(tmdb_id,0)>0 AND json_extract(meta,'$.poster') IS NOT NULL) ORDER BY hits DESC,id LIMIT ? OFFSET ?`).bind(...(kind==='anime'?[]:[kind]),25-items.length,Math.max(0,start-ranked.length)).all()).results;
+       items.push(...fallback);
+     }
+     return json({items:items.slice(0,24).map(listRow),more:items.length>24},200,true);
+   }
+
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
    if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
@@ -147,6 +167,19 @@ export async function route(req,env){
    if(p==='/api/sync/delete'&&req.method==='POST'){
      const b=await body(req);if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>25||!b.ids.every(x=>ID.test(x)))return json({error:'Invalid IDs'},400);if(env.MOVIES){if(!await reserve(db,120*b.ids.length+4))return json({error:'Daily sync budget reserved'},423);const deletes=b.ids.filter(id=>MOVIE.test(id));await env.MOVIES.batch([...deletes.map(id=>env.MOVIES.prepare('DELETE FROM movie_files WHERE id=?').bind(id)),...b.ids.map(id=>env.MOVIES.prepare('DELETE FROM title_extra WHERE id=?').bind(id))]);}await db.batch(b.ids.map(id=>db.prepare('DELETE FROM titles WHERE id=?').bind(id)));return json({ok:true});
    }
+   if(p==='/api/sync/priority-candidates'&&req.method==='POST'){
+     const b=await body(req),entries=b.entries;
+     if(!Array.isArray(entries)||entries.length>25||entries.some(e=>!e||!['movie','series'].includes(e.kind)||typeof e.title!=='string'||!e.title.trim()||e.title.length>240||!Number.isInteger(e.year)||e.year<1870||e.year>2200||!Number.isSafeInteger(e.tmdb)||e.tmdb<=0))return json({error:'Invalid provider candidates'},400);
+     if(!entries.length)return json({items:[]});
+     const found=await db.batch(entries.map(e=>db.prepare(`SELECT id,kind,title,year,digest,checked,status,override,tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE kind=? AND year=? AND count>0 AND id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 200) AND ${discoverableSQL()} LIMIT 30`).bind(e.kind,e.year,searchQuery(e.title))));
+     const items=entries.flatMap((e,i)=>{
+       const candidates=found[i]?.results||[];
+       const r=candidates.length<30?matchingAward(e,candidates):null;
+       // All competing local identities were included in the lookup.
+       return r&&r.status==='pending'&&!r.override&&(r.tmdb_id===null||r.tmdb_id===e.tmdb)?[{...r,expectedTmdb:e.tmdb}]:[];
+     });
+     return json({items});
+   }
    if((p==='/api/sync/pending'||p==='/api/admin/review')&&req.method==='GET'){
      const status=admin?'review':'pending';
      const ids=u.searchParams.getAll('id');
@@ -155,7 +188,7 @@ export async function route(req,env){
      const columns='id,kind,title,year,digest,checked';
      // Force the primary-key lookup: otherwise SQLite may scan the entire pending-status index for a 60-ID seed batch.
      // No schema changes; sqlite_autoindex_titles_1 is the existing TEXT PRIMARY KEY index.
-     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
+     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
      if(!admin&&order==='release')return json(await releasePending(db,now,columns));
      if(!admin&&order==='verified-series')return json(await verifiedSeriesPending(db,columns));
      if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles INDEXED BY popular ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
