@@ -321,8 +321,36 @@ test('cinema collections use exact year and explicit aliases; duplicate aliases 
  assert.equal((await get()).film,null);
  assert.equal((await call(e,'collections?collection=__proto__')).status,404);
  const index=await(await call(e,'collections')).json();
- assert.deepEqual(index.items.map(x=>[x.id,x.count]),[['french-new-wave',31],['italian-neorealism',19],['new-hollywood',36],['sight-and-sound',100]]);
+ assert.deepEqual(index.items.map(x=>[x.id,x.count]),[['french-new-wave',31],['italian-neorealism',19],['new-hollywood',36],['japanese-new-wave',23],['german-expressionism',16],['hong-kong-new-wave',24],['sight-and-sound',100]]);
  const poll=await(await call(e,'collections?collection=sight-and-sound&page=1')).json();
  assert.equal(poll.items[2].rank,21);assert.equal(poll.items[3].rank,21);
  assert.equal(poll.items.length,18);
+});
+
+test('weekly rank is explicit, verified and not inferred from daily popularity',async()=>{
+ const e=env(),a={...row,id:'movie:aaaaaaaaaa',title:'Weekly Film'},b={...row,id:'movie:bbbbbbbbbb',title:'Daily Film'};
+ await add(e,[a,b]);for(const [r,mid] of [[a,101],[b,102]])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:mid,meta:{poster:'/poster.jpg'}},token);
+ const now=Math.floor(Date.now()/1000),entry=(r,tmdb)=>({id:r.id,title:r.title,year:r.year,tmdb,popularity:100,trending:true,released:null});
+ const feed={source:'movie',fetched:now,entries:[entry(a,101),entry(b,102)]};
+ assert.equal((await call(e,'sync/releases',feed,token)).status,200);
+ assert.equal((await(await call(e,'releases')).json()).weeklyMovies.length,0);
+ assert.equal((await call(e,'sync/releases',{...feed,entries:[{...entry(a,101),weekRank:21}]},token)).status,400);
+ assert.equal((await call(e,'sync/releases',{...feed,entries:[{...entry(a,101),weekRank:3},entry(b,102)]},token)).status,200);
+ const result=await(await call(e,'releases')).json();assert.deepEqual(result.weeklyMovies.map(r=>[r.id,r.weekRank]),[[a.id,3]]);
+ assert.deepEqual((await(await call(e,'titles?sort=weekly&kind=movie')).json()).items.map(r=>r.id),[a.id]);
+});
+test('verified duplicate alias search preserves both direct details and stops collapsing when identity changes',async()=>{
+ const e=env(),a={...row,id:'movie:2ae5ef6aa7',title:'Forrest Gump',year:1994,count:57},b={...row,id:'movie:548b9b5f01',title:'ForrestGump',year:1994,count:1};
+ await add(e,[a,b]);for(const r of [a,b])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:13,meta:{poster:'/poster.jpg'}},token);
+ const found=await(await call(e,'titles?q=ForrestGump')).json();assert.deepEqual(found.items.map(r=>r.id),[a.id]);
+ const detail=await(await call(e,'title/'+a.id)).json();assert.deepEqual(detail.alternates.map(r=>r.id),[b.id]);
+ assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ await add(e,[{...b,year:1995,digest:'8'.repeat(64)}]);assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates,[]);
+});
+test('festival pages resolve exact title and release year; tied awards remain distinct',async()=>{
+ const e=env(),r={...row,title:'Spirited Away',year:2001};await add(e,[r]);
+ const result=await(await call(e,'awards?collection=berlin&page=1')).json();
+ assert.ok(result.items.some(x=>x.title==='Spirited Away'&&x.awardYear===2002&&x.film?.id===r.id));
+ assert.ok(result.items.some(x=>x.title==='Bloody Sunday'&&x.awardYear===2002));
+ const v=await(await call(e,'awards?collection=venice')).json();assert.equal(v.items[0].award,'Golden Lion');
 });
