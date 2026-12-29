@@ -93,9 +93,12 @@ main:focus { outline: none; }
 .feature-controls { position: absolute; z-index: 2; left: 50%; transform: translateX(-50%); bottom: 12px; display: flex; align-items: center; gap: 8px; }
 .feature-arrow { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; line-height: 1; border: 1px solid #ffffff39; border-radius: 50%; background: #0c0b0ad9; font-size: 28px; color: var(--ivory); }
 .feature-arrow:hover { border-color: var(--gold); color: var(--gold); }
-.feature-dots { display: flex; align-items: center; gap: 6px; }
-.feature-dots span { width: 5px; height: 5px; border-radius: 50%; background: #9f9990; }
-.feature-dots .current { background: var(--gold); width: 15px; border-radius: 4px; }
+.feature-progress { position: absolute; z-index: 2; top: 10px; left: 16px; right: 16px; display: flex; gap: 5px; }
+.feature-segment { position: relative; display: block; flex: 1; height: 20px; border: 0; background: transparent; padding: 0; cursor: pointer; }
+.feature-segment::before,.feature-fill { content: ""; position: absolute; top: 8px; left: 0; right: 0; height: 3px; border-radius: 4px; background: #ffffff50; }
+.feature-fill { background: #fff5d8; transform: scaleX(0); transform-origin: left center; }
+.feature-segment:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.feature-pause { font-size: 17px; }
 
 .grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 24px 16px; }
 .card { display: block; min-width: 0; }
