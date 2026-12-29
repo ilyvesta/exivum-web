@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFileSync} from 'node:fs';import worker,{cleanRow,searchQuery,metadata} from '../src/worker.mjs';
 const schema=readFileSync(new URL('../migrations/0001_catalogue.sql',import.meta.url),'utf8');
-const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.run());sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
+const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={query:q,bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await (/^SELECT\b/.test(s.query)?s.all():s.run()));sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
 const token='s'.repeat(48),admin='a'.repeat(48);const row={id:'movie:123456789a',title:'Sample Movie',year:2020,count:2,hits:5,added:1700000000,details:{qualities:['1080p']},digest:'1'.repeat(64)};const series={...row,id:'series:123456789abc',title:'Sample Show',details:{seasons:[{season:1,episodes:[2,1,2],pack:true}]},digest:'2'.repeat(64)};
 const env=()=>({DB:makeDB(),SYNC_TOKEN:token,ADMIN_TOKEN:admin});
 const call=(e,path,data,key)=>worker.fetch(new Request('https://example.test/api/'+path,{method:data===undefined?'GET':'POST',headers:key?{Authorization:'Bearer '+key,'content-type':'application/json'}:{},body:data===undefined?undefined:JSON.stringify(data)}),e);
@@ -281,4 +281,18 @@ test('private budget check and stale or repeated metadata never use additional b
  const locked=await read();
  assert.equal((await(await call(e,'sync/metadata',m,token)).json()).changed,0);
  assert.deepEqual(await read(),locked);
+});
+
+test('provider discovery is read only, exact title/year, unique and authenticated',async()=>{
+ const e=v2env();
+ const good={...row,title:'Exactly This Movie',year:2022};
+ const dup={...row,id:'movie:123456789b',title:'Ambiguous Name',year:2022};
+ const dup2={...dup,id:'movie:123456789c'};
+ const wrong={...row,id:'movie:123456789d',title:'Wrong Year',year:2021};
+ assert.equal((await call(e,"sync/v2",{source:"movie",before:"",after:wrong.id.split(":")[1],titleOnly:true,rows:[good,dup,dup2,wrong],movies:[]},token)).status,200);
+ const entries=[{kind:'movie',title:good.title,year:2022,tmdb:41},{kind:'movie',title:dup.title,year:2022,tmdb:42},{kind:'movie',title:wrong.title,year:2022,tmdb:43}];
+ assert.equal((await call(e,'sync/priority-candidates',{entries})).status,401);
+ const list=await(await call(e,'sync/priority-candidates',{entries},token)).json();
+ assert.deepEqual(list.items.map(r=>[r.id,r.expectedTmdb]),[[good.id,41]]);
+ assert.equal(e.DB.sql.prepare("SELECT count(*) n FROM titles WHERE status='matched'").get().n,0);
 });

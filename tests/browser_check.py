@@ -14,6 +14,7 @@ with sync_playwright() as p:
         page.on('pageerror',lambda e:errors.append(str(e)))
         # Test visual states deterministically, not dependent on external image services.
         page.route('https://image.tmdb.org/**',lambda route:route.abort())
+        if width==390:page.clock.install()
         page.goto(URL)
         expect(page.get_by_role('heading',name='Latest episodes')).to_be_visible()
         expect(page.get_by_role('heading',name='Popular movies')).to_be_visible()
@@ -25,13 +26,31 @@ with sync_playwright() as p:
         expect(page.get_by_text('Synthetic Title Only',exact=True)).to_have_count(0)
         hero=page.locator('.feature-frame')
         first=hero.locator('h1').inner_text()
-        hero.dispatch_event('pointerdown',{'pointerType':'touch','pointerId':1,'clientX':300,'clientY':150})
-        hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':1,'clientX':90,'clientY':155})
+        hero.dispatch_event('pointerdown',{'pointerType':'touch','pointerId':1,'isPrimary':True,'clientX':300,'clientY':150})
+        hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':1,'isPrimary':True,'clientX':90,'clientY':155})
         assert hero.locator('h1').inner_text()!=first,'swipe must advance feature'
         page.wait_for_timeout(470)
         page.get_by_role('button',name='Previous featured title').click()
         expect(hero.locator('h1')).to_have_text(first)
         expect(page.get_by_role('button',name='Previous featured title')).to_be_focused()
+        if width==390:
+            # Use an actual virtual clock so CI needn't sleep for entire slides.
+            page.locator('body').click(position={'x':5,'y':5})
+            initial=hero.locator('h1').inner_text()
+            page.clock.run_for(8100)
+            assert hero.locator('h1').inner_text()!=initial, 'slideshow must auto-advance'
+            held=hero.locator('h1').inner_text()
+            hero.dispatch_event('pointerdown',{'pointerType':'touch','pointerId':7,'isPrimary':True,'clientX':200,'clientY':150})
+            page.clock.run_for(9000)
+            expect(hero.locator('h1')).to_have_text(held)
+            hero.dispatch_event('pointerup',{'pointerType':'touch','pointerId':7,'isPrimary':True,'clientX':200,'clientY':150})
+            page.clock.run_for(8100)
+            assert hero.locator('h1').inner_text()!=held, 'hold release must resume slideshow'
+            page.get_by_role('button',name='Pause slideshow').click()
+            held=hero.locator('h1').inner_text()
+            page.clock.run_for(9000)
+            expect(hero.locator('h1')).to_have_text(held)
+            page.get_by_role('button',name='Play slideshow').click()
         controls=page.locator('.feature-controls').bounding_box()
         frame=hero.bounding_box()
         assert abs(controls['x']+controls['width']/2-frame['x']-frame['width']/2)<2
