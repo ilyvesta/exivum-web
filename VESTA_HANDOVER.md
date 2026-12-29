@@ -65,3 +65,11 @@ Latest successful SeriesBot external cache preview: 155 shows / 408 episodes, 57
 ## Account handover
 
 Share the ChatGPT Vesta project invite-only with the new account if desired. Reconnect GitHub and authorized provider access independently; never transfer tokens through messages. A free account or any coding agent can use repo source and this runbook for smaller maintenance tasks; local test instructions are above. Keep this document current whenever a deployment, quota, repair or operational assumption changes. The bots and Cloudflare/GitHub schedules do not require an active ChatGPT session.
+
+## December 29 follow-up: prominence, Featured and imports
+
+- Popular movie/series/anime browse and home rails blend verified TMDB historical/current prominence (70%) with bot hits (30%), deduplicating titles and falling back when one pool runs out. TMDB vote counts are keyed by verified numeric ID; no popularity score is identity evidence.
+- Enrichment keeps the scheduled 100-attempt limit: protected recent releases, reviewed series, awards and live TMDB popularity/historical candidates, then prominent pinned seed candidates; local demand and newest-added fallbacks have small caps. Provider candidates require unique normalized title/year and independent exact identity confirmation. Uncertain matches remain pending/review; no bulk normalization or deletion.
+- Feature slideshow: eight-second dwell, segmented progress, swipe/tap, hold and explicit pause, reduced-motion and hidden/off-screen handling. No new writes or background requests.
+- Initial series sweep completed (27,148 identities). Film titles 63,693 of approximately 170,969 source identities at audit time. Existing six-run schedule continues series incremental maintenance and prioritizes film-title first sweep; 75,000 daily D1 write budget unchanged. Reconciliation remains separate from import.
+- Audit: 446 movie titles with 1,235 bot hits, 806 series titles with 25,363 hits; seven-day worker request count 3,438, not unique viewers. No verified browser-level analytics data yet.
