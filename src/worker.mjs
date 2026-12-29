@@ -61,8 +61,8 @@ export async function route(req,env){
    const eligible="t.kind='movie' AND t.status='matched' AND t.count>0 AND t.tmdb_id>0 AND "+discoverableSQL('t.');
    // Primary key lookup by person, then exact linked catalogue rows only; collapse
    // duplicate provider identities before pagination, not after it.
-   const rows=(await db.prepare(`SELECT * FROM (SELECT ${columns},d.name director_name,ROW_NUMBER() OVER(PARTITION BY t.tmdb_id ORDER BY t.count DESC,t.id) AS duplicate_rank FROM title_directors d JOIN titles t ON t.id=d.title_id WHERE d.person_id=? AND ${eligible}) WHERE duplicate_rank=1 ORDER BY year DESC,title COLLATE NOCASE,id LIMIT ? OFFSET ?`).bind(id,size+1,page*size).all()).results;
-   const name=rows[0]?.director_name||(page?(await db.prepare(`SELECT d.name FROM title_directors d JOIN titles t ON t.id=d.title_id WHERE d.person_id=? AND ${eligible} LIMIT 1`).bind(id).first())?.name:null);
+   const rows=(await db.prepare(`SELECT * FROM (SELECT ${columns},d.name director_name,ROW_NUMBER() OVER(PARTITION BY t.tmdb_id ORDER BY t.count DESC,t.id) AS duplicate_rank FROM title_directors d CROSS JOIN titles t INDEXED BY sqlite_autoindex_titles_1 ON t.id=d.title_id WHERE d.person_id=? AND ${eligible}) WHERE duplicate_rank=1 ORDER BY year DESC,title COLLATE NOCASE,id LIMIT ? OFFSET ?`).bind(id,size+1,page*size).all()).results;
+   const name=rows[0]?.director_name||(page?(await db.prepare(`SELECT d.name FROM title_directors d CROSS JOIN titles t INDEXED BY sqlite_autoindex_titles_1 ON t.id=d.title_id WHERE d.person_id=? AND ${eligible} LIMIT 1`).bind(id).first())?.name:null);
    if(!name)return json({error:'Not found'},404);
    return json({id,name,items:rows.slice(0,size).map(listRow),more:rows.length>size},200,true);
  }
