@@ -241,9 +241,9 @@ def reconcile(kind,batches):
         for db in parts:db.client.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');p.add_argument('--first-sweep-only',action='store_true');p.add_argument('--seed-dir');p.add_argument('--movie-title-first',action='store_true',help='Import movie titles without releases until both initial title sweeps finish');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--movies',type=int,default=10);p.add_argument('--series',type=int,default=10);p.add_argument('--recent',type=int,default=0);p.add_argument('--enrich',type=int,default=0);p.add_argument('--match',nargs=2);p.add_argument('--reconcile',type=int,default=0,help='Reconciliation pages of 100 titles per source; opt in after validation');p.add_argument('--first-sweep-only',action='store_true');p.add_argument('--seed-dir');p.add_argument('--award-priority',type=int,default=0);p.add_argument('--movie-title-first',action='store_true',help='Import movie titles without releases until both initial title sweeps finish');a=p.parse_args()
     if not base.env('EXIVUM_URL').startswith('https://'):p.error('HTTPS required')
-    if not (0<=a.movies<=8000 and 0<=a.series<=2000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20):p.error('Invalid limits')
+    if not (0<=a.movies<=8000 and 0<=a.series<=2000 and 0<=a.recent<=100 and 0<=a.enrich<=1000 and 0<=a.reconcile<=20 and 0<=a.award_priority<=60):p.error('Invalid limits')
     try:
         if a.match:
             i,m=a.match
@@ -262,6 +262,16 @@ def main():
                 print('Bulk write window exhausted; no provider or source queries. Checkpoints retained.',flush=True);return
             if a.enrich and remaining<120:
                 print('Insufficient available budget for metadata reservation; enrichment deferred.',flush=True);a.enrich=0
+        if a.award_priority and a.movies and health.get('awardPriorityImport') and health.get('budgetStatus') and remaining>=3000:
+            from award_import import publish_awards
+            try:
+                publish_awards(a.award_priority,a.seed_dir,send_batch)
+            except base.TMDBRequestError:
+                print('::warning::Award provider lookup unavailable; continuing normal import.',flush=True)
+            remaining=base.api('sync/budget')['bulkRemaining']
+        if a.enrich and health.get('budgetStatus') and a.movies:
+            # At most 20% of a small remaining bulk window; preserve room for import.
+            a.enrich=min(a.enrich,max(0,remaining//600))
         if a.enrich:
             from metadata_seed import enrich_priority
             try:
@@ -285,3 +295,4 @@ def main():
         if 'HTTP 423' in str(e):print('Daily budget reached; checkpoints retained.');return
         raise
 if __name__=='__main__':main()
+
