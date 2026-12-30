@@ -26,13 +26,13 @@ export function cleanRow(r){
 export function searchQuery(q){return (q.normalize('NFKC').match(/[\p{L}\p{N}]+/gu)||[]).slice(0,8).map(t=>'"'+t.slice(0,40)+'"*').join(' AND ');}
 const json=(data,status=200,cache=false)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':cache?'public, max-age=60':'no-store','x-content-type-options':'nosniff'}});
 const parse=(s)=>{try{return JSON.parse(s)}catch{return {}}};
-const publicRow=r=>({id:r.id,kind:r.kind,title:r.title,year:r.year,count:r.count,added:r.added,anime:!!r.anime,meta:parse(r.meta),details:parse(r.details),tmdb_id:r.tmdb_id,status:r.status});
+const publicRow=r=>({id:r.id,kind:r.kind,title:r.title.replace(/^\s*\|[|\s]*/,'').trim()||r.title,year:r.year,count:r.count,added:r.added,anime:!!r.anime,meta:parse(r.meta),details:parse(r.details),tmdb_id:r.tmdb_id,status:r.status});
 const listRow=r=>{const x=publicRow(r);delete x.meta.extra;delete x.meta.cast;delete x.meta.director;delete x.meta.directors;return x;};
 async function auth(req,env,key){if(!env[key]||env[key].length<32)return false; const given=req.headers.get('Authorization')||''; if(given.length>1024)return false; const enc=new TextEncoder(); const a=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(given))),b=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('Bearer '+env[key])));let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 async function body(req){const len=Number(req.headers.get('content-length')||0);if(len>500000)throw Error('Payload too large');const reader=req.body?.getReader();if(!reader)throw Error('Body required');let total=0,chunks=[];while(true){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>500000){await reader.cancel();throw Error('Payload too large');}chunks.push(value);}const all=new Uint8Array(total);let off=0;for(const c of chunks){all.set(c,off);off+=c.length;}return JSON.parse(new TextDecoder().decode(all));}
 const storageFull=async db=>{const r=await db.prepare('SELECT 1').all();return Number(r.meta?.size_after||0)>=430000000;};
 const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
-const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (titles.title<>excluded.title OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
+const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 async function cinemaLookup(db,entries){
  // Exact FTS terms (no broad prefix matching); one bounded query per entry.
  // Alias terms can widen discovery, but only exact normalized title/year is accepted.
@@ -52,7 +52,7 @@ async function cinemaLookup(db,entries){
 }
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}const directorReady=!!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='title_directors'").first();return json({ok:true,version:'2.8.0',directorFilmographies:directorReady,weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}const directorReady=!!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='title_directors'").first();return json({ok:true,version:'2.9.0',weeklyAnime:true,directorFilmographies:directorReady,weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p.startsWith('/api/director/')&&req.method==='GET'){
    const raw=p.slice('/api/director/'.length),id=Number(raw);
    if(!/^\d{1,10}$/.test(raw)||!Number.isSafeInteger(id)||id<1||id>2147483647)return json({error:'Not found'},404);
@@ -109,7 +109,7 @@ export async function route(req,env){
    if(u.searchParams.get('sort')==='weekly'){
      const feed=await readFeed(db,now,fields,listRow);
      const raw=(u.searchParams.get('q')||'').trim().toLowerCase();
-     const rows=(kind==='movie'?feed.weeklyMovies:kind==='series'?feed.weeklySeries:kind==='anime'?feed.weeklySeries.filter(r=>r.anime):[...feed.weeklyMovies,...feed.weeklySeries].sort((a,b)=>a.weekRank-b.weekRank))
+     const rows=(kind==='movie'?feed.weeklyMovies:kind==='series'?feed.weeklySeries.filter(r=>!r.anime):kind==='anime'?feed.weeklyAnime:[...feed.weeklyMovies,...feed.weeklySeries].sort((a,b)=>a.weekRank-b.weekRank))
        .filter(r=>(!raw||r.title.toLowerCase().includes(raw))&&(!year||r.year===year)&&(!decade||r.year>=decade&&r.year<=decade+9)&&(!genre||r.meta?.genres?.includes(genre)));
      return json({items:rows.slice(page*24,page*24+24),more:rows.length>(page+1)*24},200,true);
    }
@@ -223,6 +223,14 @@ export async function route(req,env){
    }
    if(p==='/api/sync/delete'&&req.method==='POST'){
      const b=await body(req);if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>25||!b.ids.every(x=>ID.test(x)))return json({error:'Invalid IDs'},400);if(env.MOVIES){if(!await reserve(db,120*b.ids.length+4))return json({error:'Daily sync budget reserved'},423);const deletes=b.ids.filter(id=>MOVIE.test(id));await env.MOVIES.batch([...deletes.map(id=>env.MOVIES.prepare('DELETE FROM movie_files WHERE id=?').bind(id)),...b.ids.map(id=>env.MOVIES.prepare('DELETE FROM title_extra WHERE id=?').bind(id))]);}await db.batch(b.ids.map(id=>db.prepare('DELETE FROM titles WHERE id=?').bind(id)));return json({ok:true});
+   }
+   if(p==='/api/sync/weekly-anime'&&req.method==='POST'&&!admin){
+     const b=await body(req),ids=b.ids;
+     if(!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||ids.some(id=>!Number.isSafeInteger(id)||id<=0))return json({error:'Invalid anime identities'},400);
+     if(!ids.length)return json({items:[]});
+     // Only previously verified catalogue identities, no imports or name searches.
+     const rows=(await db.prepare(`SELECT id,title,year,tmdb_id,count FROM titles INDEXED BY anime_recent WHERE status='matched' AND kind='series' AND anime=1 AND count>0 AND tmdb_id IN (${ids.map(()=>'?').join(',')}) AND ${discoverableSQL()} ORDER BY count DESC,id`).bind(...ids).all()).results;
+     const seen=new Set();return json({items:rows.filter(r=>{if(seen.has(r.tmdb_id))return false;seen.add(r.tmdb_id);return true})});
    }
    if(p==='/api/sync/award-import-state'&&req.method==='POST'){
      const b=await body(req),entries=b.entries;

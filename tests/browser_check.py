@@ -17,12 +17,17 @@ with sync_playwright() as p:
         if width==390:page.clock.install()
         page.goto(URL)
         expect(page.get_by_role('heading',name='Latest episodes')).to_be_visible()
-        expect(page.get_by_role('heading',name='Popular movies')).to_be_visible()
-        expect(page.get_by_role('heading',name='Popular series')).to_be_visible()
+        expect(page.get_by_role('heading',name='Trending movies this week')).to_be_visible()
+        expect(page.get_by_role('heading',name='Trending series this week')).to_be_visible()
         headings=page.locator('#app section > .section-head h2').all_text_contents()
-        assert headings[:4]==['Latest episodes','New film releases','Popular movies','Popular series'],headings
-        ids=page.locator('.rail .card').evaluate_all('(els)=>els.map(e=>e.getAttribute("href"))')
-        assert len(ids)==len(set(ids)), 'duplicate homepage title cards'
+        assert headings[:4]==['Latest episodes','New film releases','Trending movies this week','Trending series this week'],headings
+        for section in page.locator('#app section').all():
+            ids=section.locator('.rail .card').evaluate_all('(els)=>els.map(e=>e.getAttribute("href"))')
+            assert len(ids)==len(set(ids)), 'duplicate titles in a single rail'
+        for name in ('Trending movies this week','Trending series this week'):
+            rail=page.locator('#app section').filter(has=page.get_by_role('heading',name=name,exact=True))
+            expect(rail.locator('.rail .card')).to_have_count(2)
+        expect(page.get_by_role('heading',name='Trending anime this week')).to_be_visible()
         expect(page.get_by_text('Synthetic Title Only',exact=True)).to_have_count(0)
         hero=page.locator('.feature-frame')
         first=hero.locator('h1').inner_text()

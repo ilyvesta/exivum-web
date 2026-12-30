@@ -1,11 +1,12 @@
 """Project existing bot briefing snapshots, not raw recovery/upload timestamps.
 
 Reads two operational caches and only bounded exact source identities. No
-Telegram access, TMDB requests, catalogue writes, or source file exports.
+Telegram access, catalogue writes, or source file exports. Bounded TMDB reads verify first home dates and weekly anime ranks.
 """
 from datetime import datetime,timedelta,timezone,date
 from collections import defaultdict
 import math
+import os
 import time
 import sync_catalogue as base
 
@@ -47,8 +48,9 @@ def movie_candidates(data,today):
     for row in data.get('movies',[]):
         if row.get('available') is not True:continue
         premiere=parsed_day(row.get('premiere'))
-        events=[d for e in row.get('events',[]) if e.get('kind') in ('digital','physical') and (d:=parsed_day(e.get('date'))) and today-timedelta(days=14)<=d<=today]
-        release=max(events) if events and premiere and today-timedelta(days=365)<=premiere<=today else None
+        events=[d for e in row.get('events',[]) if e.get('kind') in ('digital','physical') and (d:=parsed_day(e.get('date'))) and d<=today]
+        first=min(events) if events else None
+        release=first if first and today-timedelta(days=14)<=first<=today and premiere and today-timedelta(days=365)<=premiere<=today else None
         r=candidate('movie',row.get('fid'),row,release)
         if r:out.append(r)
     return out
@@ -102,7 +104,54 @@ def verified_entries(parts,kind,candidates):
     seen={r['id'] for r in chosen}
     return (chosen+[r for r in out if r['id'] not in seen])[:MAX_ENTRIES]
 
-def refresh(kind):
+def first_home_date(data):
+    dates=[d for region in data.get('results',[]) for event in region.get('release_dates',[]) if event.get('type') in (4,5) and (d:=parsed_day(str(event.get('release_date') or '')[:10]))]
+    return min(dates) if dates else None
+
+def confirm_home_dates(entries,today,enabled):
+    # Bot digest only contains a rolling +/-14-day slice. Use the complete
+    # provider release-date history before declaring a first home release.
+    # Failed/missing evidence is held, not replaced by a later regional date.
+    for r in entries:
+        if not r.get('released'):continue
+        r['released']=None
+        if not enabled:continue
+        try:first=first_home_date(base.tmdb('movie/'+str(r['tmdb'])+'/release_dates'))
+        except base.TMDBRequestError:
+            print('Home release verification unavailable; holding unconfirmed dates',flush=True);enabled=False;continue
+        if first and today-timedelta(days=14)<=first<=today:r['released']=first.isoformat()
+    return entries
+
+def weekly_anime(parts,entries):
+    # TMDB has no anime-only weekly endpoint. Scan its first five weekly TV
+    # pages, filter Japanese animation by provider genre/origin, then intersect
+    # verified catalogue IDs. Rank is the real TV weekly position, not a
+    # historical popularity score or an invented anime rank.
+    ranked={}
+    try:
+        for page in range(1,6):
+            data=base.tmdb('trending/tv/week',page=page,language='en-US')
+            for i,r in enumerate(data.get('results',[])):
+                mid=r.get('id')
+                if type(mid) is int and mid>0 and not r.get('adult') and 16 in (r.get('genre_ids') or []) and 'JP' in (r.get('origin_country') or []):
+                    ranked.setdefault(mid,((page-1)*20+i+1,score(r)))
+            if page>=int(data.get('total_pages') or 1):break
+    except base.TMDBRequestError:
+        print('Weekly anime provider unavailable; existing TV weekly ranks retained',flush=True);return entries
+    if not ranked:return entries
+    rows=base.api('sync/weekly-anime',{'ids':list(ranked)})['items']
+    candidates=[{'id':r['id'],'tmdb':r['tmdb_id'],'popularity':ranked[r['tmdb_id']][1],'trending':True,'weekRank':None,'animeRank':ranked[r['tmdb_id']][0],'released':None} for r in rows if r['tmdb_id'] in ranked]
+    verified=verified_entries(parts,'series',candidates)
+    by_id={r['id']:r for r in entries}
+    for r in verified:
+        if r['id'] in by_id:by_id[r['id']]['animeRank']=r['animeRank']
+        else:by_id[r['id']]=r
+    anime=sorted((r for r in by_id.values() if r.get('animeRank')),key=lambda r:r['animeRank'])[:24]
+    primary=[r for r in entries if r.get('weekRank') or r.get('released')]
+    selected={r['id']:r for r in [*primary,*anime,*entries]}
+    return list(selected.values())[:MAX_ENTRIES]
+
+def refresh(kind,enabled=False,anime_enabled=False):
     parts=base.connect(kind)
     try:
         now=time.time();today=datetime.fromtimestamp(now,LAGOS).date()
@@ -114,6 +163,8 @@ def refresh(kind):
             print(kind,'snapshot missing/stale; previous feed expires automatically',flush=True);return
         candidates=(movie_candidates if kind=='movie' else series_candidates)(data,today)
         entries=verified_entries(parts,kind,candidates)
+        if kind=='movie':entries=confirm_home_dates(entries,today,enabled)
+        elif enabled and anime_enabled:entries=weekly_anime(parts,entries)
         result=base.api('sync/releases',{'source':kind,'fetched':int(data['fetched_at']),'entries':entries})
         print(kind,'candidate identities',len(candidates),'verified entries',len(entries),'dated releases',sum(r['released'] is not None for r in entries),'website snapshot changed',result.get('changed'),flush=True)
     finally:
@@ -121,12 +172,14 @@ def refresh(kind):
 
 def main():
     for _ in range(24):
-        if base.api('health').get('releaseFeed'):break
+        health=base.api('health')
+        if health.get('releaseFeed') and health.get('weeklyAnime'):break
         time.sleep(15)
     else:raise RuntimeError('Release feed deployment not ready')
-    for kind in ('movie','series'):refresh(kind)
+    enabled=os.getenv('TMDB_ENABLED','yes')!='no' and bool(os.getenv('TMDB_READ_TOKEN'))
+    for kind in ('movie','series'):refresh(kind,enabled,health.get('weeklyAnime') is True)
     counts=base.api('releases')
-    print('Visible website feed:',{k:len(counts[k]) for k in ('movies','episodes','popularMovies','popularSeries')},flush=True)
+    print('Visible website feed:',{k:len(counts[k]) for k in ('movies','episodes','popularMovies','popularSeries','weeklyAnime')},flush=True)
 
 if __name__=='__main__':
     try:main()
