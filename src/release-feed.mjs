@@ -13,6 +13,7 @@ export function validateFeed(body,now){
   if(!e||!pattern.test(e.id)||typeof e.title!=='string'||!e.title.trim()||e.title.length>240||!(e.year===null||Number.isInteger(e.year)&&e.year>=1870&&e.year<=2200)||!Number.isSafeInteger(e.tmdb)||e.tmdb<=0||typeof e.popularity!=='number'||!Number.isFinite(e.popularity)||e.popularity<0||e.popularity>1e9||typeof e.trending!=='boolean')return null;
   const r={id:e.id,title:e.title,year:e.year,tmdb:e.tmdb,popularity:e.popularity,trending:e.trending};
   if(e.weekRank!=null){if(!Number.isSafeInteger(e.weekRank)||e.weekRank<1||e.weekRank>20)return null;r.weekRank=e.weekRank;}
+  if(e.animeRank!=null){if(source!=='series'||!Number.isSafeInteger(e.animeRank)||e.animeRank<1||e.animeRank>100)return null;r.animeRank=e.animeRank;}
   if(e.released!==null){
    if(!validDay(e.released)||e.released>day(now)||e.released<day(now-(source==='movie'?14:7)*86400))return null;
    r.released=e.released;
@@ -35,7 +36,7 @@ export async function writeFeed(db,data){
 }
 export async function readFeed(db,now,fields,listRow){
  const snapshots=(await db.prepare('SELECT source,fetched,payload FROM release_snapshots WHERE fetched>=? AND fetched<=?').bind(now-MAX_AGE,now).all()).results;
- const result={movies:[],episodes:[],popularMovies:[],popularSeries:[],weeklyMovies:[],weeklySeries:[],fetched:{}};
+ const result={movies:[],episodes:[],popularMovies:[],popularSeries:[],weeklyMovies:[],weeklySeries:[],weeklyAnime:[],fetched:{}};
  for(const s of snapshots){
   const entries=JSON.parse(s.payload).slice(0,maxEntries);
   result.fetched[s.source]=s.fetched;
@@ -52,7 +53,11 @@ export async function readFeed(db,now,fields,listRow){
     .sort((a,b)=>a.e.weekRank-b.e.weekRank||b.r.count-a.r.count||a.e.id.localeCompare(b.e.id));
   const seen=new Set(),weeklyRows=(await collapseDisplay(db,weekly.filter(({e,r})=>{const key=r.kind+":"+e.tmdb;if(seen.has(key))return false;seen.add(key);return true}).map(({e,r})=>({...r,weekRank:e.weekRank})),fields)).map(r=>({...listRow(r),weekRank:r.weekRank}));
   if(s.source==='movie'){result.movies=recent;result.popularMovies=popular;result.weeklyMovies=weeklyRows}
-  else{result.episodes=recent;result.popularSeries=popular;result.weeklySeries=weeklyRows}
+  else{result.episodes=recent;result.popularSeries=popular;result.weeklySeries=weeklyRows;
+    const anime=verified.filter(({e,r})=>r.anime&&r.status==='matched'&&r.tmdb_id===e.tmdb&&listRow(r).meta?.poster&&(Number.isSafeInteger(e.animeRank)||Number.isSafeInteger(e.weekRank)))
+      .sort((a,b)=>(a.e.animeRank??a.e.weekRank)-(b.e.animeRank??b.e.weekRank)||b.r.count-a.r.count);
+    const seenAnime=new Set();result.weeklyAnime=(await collapseDisplay(db,anime.filter(({e})=>{if(seenAnime.has(e.tmdb))return false;seenAnime.add(e.tmdb);return true}).map(({e,r})=>({...r,weekRank:e.animeRank??e.weekRank})),fields)).slice(0,24).map(r=>({...listRow(r),weekRank:r.weekRank}));
+  }
  }
  return result;
 }

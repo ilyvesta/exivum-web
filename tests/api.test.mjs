@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFileSync} from 'node:fs';import worker,{cleanRow,searchQuery,metadata} from '../src/worker.mjs';
 const schema=readFileSync(new URL('../migrations/0001_catalogue.sql',import.meta.url),'utf8');
-const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0004_director_credits.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={query:q,bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await (/^SELECT\b/.test(s.query)?s.all():s.run()));sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
+const makeDB=()=>{const sql=new DatabaseSync(':memory:');sql.exec(schema);sql.exec(readFileSync(new URL('../migrations/0002_web_v2.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0003_release_snapshots.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0004_director_credits.sql',import.meta.url),'utf8'));sql.exec(readFileSync(new URL('../migrations/0005_display_title.sql',import.meta.url),'utf8'));const prepare=q=>{let a=[];const stmt={query:q,bind(...v){a=v;return stmt},async all(){return {results:sql.prepare(q).all(...a)}},async first(){return sql.prepare(q).get(...a)||null},async run(){const r=sql.prepare(q).run(...a);return {meta:{changes:Number(r.changes)}}}};return stmt};return {sql,prepare,async batch(stmts){sql.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await (/^SELECT\b/.test(s.query)?s.all():s.run()));sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}}};
 const token='s'.repeat(48),admin='a'.repeat(48);const row={id:'movie:123456789a',title:'Sample Movie',year:2020,count:2,hits:5,added:1700000000,details:{qualities:['1080p']},digest:'1'.repeat(64)};const series={...row,id:'series:123456789abc',title:'Sample Show',details:{seasons:[{season:1,episodes:[2,1,2],pack:true}]},digest:'2'.repeat(64)};
 const env=()=>({DB:makeDB(),SYNC_TOKEN:token,ADMIN_TOKEN:admin});
 const call=(e,path,data,key)=>worker.fetch(new Request('https://example.test/api/'+path,{method:data===undefined?'GET':'POST',headers:key?{Authorization:'Bearer '+key,'content-type':'application/json'}:{},body:data===undefined?undefined:JSON.stringify(data)}),e);
@@ -390,4 +390,28 @@ test('director pages deduplicate exact provider identities before pagination and
  await call(e,'sync/metadata',{id:c.id,digest:c.digest,status:'matched',tmdb_id:102,meta:{directors:[]}},token);
  assert.deepEqual((await(await call(e,'director/88')).json()).items.map(x=>x.id),[b.id]);
  assert.deepEqual((await(await call(e,'sync/directors/pending',undefined,token)).json()).items,[]);
+});
+
+test('weekly anime may rank outside the top 20 TV list and never admits non-anime series',async()=>{
+ const e=env(),a={...series,id:'series:aaaaaaaaaaaa',title:'Verified Anime'},b={...series,id:'series:bbbbbbbbbbbb',title:'Verified Drama'};
+ await add(e,[a,b]);
+ for(const [r,tmdb,anime] of [[a,101,true],[b,102,false]])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:tmdb,anime,meta:{poster:'/poster.jpg'}},token);
+ assert.equal((await call(e,'sync/weekly-anime',{ids:[101,102]})).status,401);
+ assert.deepEqual((await(await call(e,'sync/weekly-anime',{ids:[101,102]},token)).json()).items.map(r=>r.id),[a.id]);
+ const now=Math.floor(Date.now()/1000),entry=(r,tmdb)=>({id:r.id,title:r.title,year:r.year,tmdb,popularity:100,trending:true,released:null,animeRank:42});
+ assert.equal((await call(e,'sync/releases',{source:'series',fetched:now,entries:[entry(a,101),entry(b,102)]},token)).status,200);
+ const data=await(await call(e,'releases')).json();
+ assert.deepEqual(data.weeklyAnime.map(r=>r.id),[a.id]);assert.equal(data.weeklySeries.length,0);
+ assert.deepEqual((await(await call(e,'titles?sort=weekly&kind=anime')).json()).items.map(r=>r.id),[a.id]);
+});
+
+test('leading pipe cleanup preserves verified metadata, genre and director mappings',async()=>{
+ const e=env(),a={...row,title:'| Sample Movie'};
+ await add(e,[a]);await call(e,'sync/metadata',{id:a.id,digest:a.digest,status:'matched',tmdb_id:101,meta:{poster:'/poster.jpg',genres:['Drama'],directors:[{id:12,name:'Test Director'}]}},token);
+ assert.equal((await(await call(e,'title/'+a.id)).json()).title,'Sample Movie');
+ e.DB.sql.prepare('INSERT OR IGNORE INTO title_genres(genre,id,added,hits) VALUES(?,?,?,?)').run('Drama',a.id,a.added,a.hits);
+ await add(e,[{...a,title:'Sample Movie',digest:'9'.repeat(64)}]);
+ assert.equal(e.DB.sql.prepare('SELECT status FROM titles WHERE id=?').get(a.id).status,'matched');
+ assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM title_genres WHERE id=?').get(a.id).n,1);
+ assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM title_directors WHERE title_id=?').get(a.id).n,1);
 });

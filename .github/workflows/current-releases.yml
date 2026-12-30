@@ -24,6 +24,8 @@ jobs:
       - run: pip install -r sync/requirements.txt
       - name: Read bot snapshots and publish the bounded website feed
         env:
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+          TMDB_ENABLED: ${{ vars.TMDB_ENABLED == 'no' && 'no' || 'yes' }}
           EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
           FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}

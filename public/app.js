@@ -195,7 +195,7 @@ async function home() {
     ...['verified=1','kind=anime&sort=popular&verified=1','kind=movie&sort=popular&verified=1','kind=series&sort=popular&verified=1'].map(q=>api('titles?'+q)),
     api('releases').catch(()=>({movies:[],episodes:[],popularMovies:[],popularSeries:[]}))
   ]);
-  const weeklyMovies=feed.weeklyMovies||[],weeklySeries=(feed.weeklySeries||[]).filter(r=>!r.anime),weeklyAnime=(feed.weeklySeries||[]).filter(r=>r.anime);
+  const weeklyMovies=feed.weeklyMovies||[],weeklySeries=(feed.weeklySeries||[]).filter(r=>!r.anime),weeklyAnime=feed.weeklyAnime|| (feed.weeklySeries||[]).filter(r=>r.anime);
   const popularMovies=mergeRanked(weeklyMovies,popMovies.items), popularSeries=mergeRanked(feed.weeklySeries||[],popSeries.items);
   const pool=mergeRanked(popularMovies,popularSeries);
   const withArt=rows=>rows.filter(r=>r.meta?.backdrop), recentFilms=withArt(feed.movies||[]), series=withArt(popularSeries.filter(r=>!r.anime)), ani=withArt(mergeRanked(popularSeries.filter(r=>r.anime),anime.items)), movies=withArt(popularMovies);
@@ -206,9 +206,9 @@ async function home() {
   const displayKey=r=>r.status==='matched'&&r.tmdb_id?r.kind+':tmdb:'+r.tmdb_id:r.id;
   const seen=new Set([...episodes,...releases].map(displayKey));
   const distinct=rows=>rows.filter(r=>!seen.has(displayKey(r)));
-  const movieRail=distinct(weeklyMovies.length?weeklyMovies:popularMovies).slice(0,18); movieRail.forEach(r=>seen.add(displayKey(r)));
-  const seriesRail=distinct(weeklySeries.length?weeklySeries:popularSeries.filter(r=>!r.anime)).slice(0,18); seriesRail.forEach(r=>seen.add(displayKey(r)));
-  const animeRail=distinct(weeklyAnime.length?weeklyAnime:mergeRanked(popularSeries.filter(r=>r.anime),anime.items)).slice(0,18); animeRail.forEach(r=>seen.add(displayKey(r)));
+  const movieRail=(weeklyMovies.length?weeklyMovies:distinct(popularMovies)).slice(0,18); movieRail.forEach(r=>seen.add(displayKey(r)));
+  const seriesRail=(weeklySeries.length?weeklySeries:distinct(popularSeries.filter(r=>!r.anime))).slice(0,18); seriesRail.forEach(r=>seen.add(displayKey(r)));
+  const animeRail=(weeklyAnime.length?weeklyAnime:distinct(mergeRanked(popularSeries.filter(r=>r.anime),anime.items))).slice(0,18); animeRail.forEach(r=>seen.add(displayKey(r)));
   const newItems=distinct(recent.items.filter(r=>r.status==='matched'&&r.meta?.poster)).slice(0,18);
   const awards = el('section',{class:'section'},el('div',{class:'section-head'},el('h2',{},'Explore cinema'),moreLink('/discover','collections')),el('div',{class:'award-links'},
     link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link'),link('/discover/french-new-wave','French New Wave','award-link'),link('/discover/sight-and-sound','Sight & Sound Top 100','award-link')));
@@ -220,7 +220,7 @@ async function home() {
     section('New film releases',releases,'/new-releases',true,{kind:'movie',released:true}),
     section(weeklyMovies.length?'Trending movies this week':'Popular movies',movieRail,'/browse/movie?sort='+(weeklyMovies.length?'weekly':'popular'),true,{kind:'movie'}),
     section(weeklySeries.length?'Trending series this week':'Popular series',seriesRail,'/browse/series?sort='+(weeklySeries.length?'weekly':'popular'),true,{kind:'series'}),
-    awards,section(weeklyAnime.length?'Trending anime this week':'Anime',animeRail,'/browse/anime?sort='+(weeklyAnime.length?'weekly':'popular'),true,{kind:'anime'}),
+    section(weeklyAnime.length?'Trending anime this week':'Anime',animeRail,'/browse/anime?sort='+(weeklyAnime.length?'weekly':'popular'),true,{kind:'anime'}),awards,
     newItems.length?section('New to Exivum Catalogue',newItems,'/browse/all?sort=recent&verified=1',true):link('/browse/all?sort=recent&verified=1','New to Exivum Catalogue','text-link'),discovery];
 }
 
