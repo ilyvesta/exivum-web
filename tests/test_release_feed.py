@@ -27,5 +27,10 @@ class ReleaseFeedTests(unittest.TestCase):
             result=feed.weekly_anime([],[],400)
         self.assertEqual(tmdb.call_count,20)
         self.assertEqual(result[0]['animeRank'],301)
+        busy=[{'id':f'series:{i}','released':'2026-12-30','weekRank':None} for i in range(feed.MAX_ENTRIES)]
+        with patch.object(feed.base,'tmdb',side_effect=provider),patch.object(feed.base,'api',return_value={'items':[{'id':'series:one','tmdb_id':320}]}),patch.object(feed,'verified_entries',side_effect=lambda parts,kind,rows:rows):
+            result=feed.weekly_anime([],busy,400)
+        self.assertEqual(len(result),feed.MAX_ENTRIES)
+        self.assertTrue(any(r.get('animeRank')==301 for r in result))
 
 if __name__=='__main__':unittest.main()

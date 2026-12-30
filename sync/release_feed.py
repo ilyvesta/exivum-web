@@ -149,7 +149,10 @@ def weekly_anime(parts,entries,rank_max=400):
         else:by_id[r['id']]=r
     anime=sorted((r for r in by_id.values() if r.get('animeRank')),key=lambda r:r['animeRank'])[:24]
     primary=[r for r in entries if r.get('weekRank') or r.get('released')]
-    selected={r['id']:r for r in [*primary,*anime,*entries]}
+    # Keep the dedicated anime allowance even when a busy release day fills
+    # the regular TV snapshot. 56 remaining slots cover the 24 visible
+    # latest episodes and up to 20 weekly TV ranks.
+    selected={r['id']:r for r in [*anime,*primary,*entries]}
     return list(selected.values())[:MAX_ENTRIES]
 
 def refresh(kind,enabled=False,anime_enabled=False,rank_max=100):
