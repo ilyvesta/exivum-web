@@ -14,3 +14,18 @@ test('cinema primers unique per collection; poll contains 100 entries and real s
  for(let i=0;i<rows.length;i++)if(i===0||rows[i].rank!==rows[i-1].rank)assert.equal(rows[i].rank,i+1);
  assert.equal(rows.filter(e=>e.rank===95).length,6);
 });
+
+import {editorialRotation,editorialCandidates} from '../src/editorial.mjs';
+test('four distinct editorial collections rotate at Lagos midnight',()=>{
+ const before=Date.parse('2026-12-30T22:59:59Z')/1000,after=before+1;
+ const a=editorialRotation(before),b=editorialRotation(after);
+ assert.equal(a.length,4);
+ assert.deepEqual(a.map(x=>x.slot),['awards','national','movement','theme']);
+ for(let i=0;i<4;i++){
+   assert.notEqual(a[i].id,b[i].id);
+   assert.equal(a[i].collection.title,editorialRotation(before-60)[i].collection.title);
+   const candidates=editorialCandidates(a[i]);
+   assert.ok(candidates.length<=24&&candidates.length>0);
+   assert.equal(new Set(candidates).size,candidates.length);
+ }
+});

@@ -278,3 +278,180 @@ export const cinemaCollections={
  'hong-kong-new-wave':{title:'Hong Kong New Wave',description:'A generation of inventive filmmakers transformed Hong Kong cinema, with later echoes in the second wave.',period:'1976–1994',entries:hongkong,cover:[10,12,23]},
  'sight-and-sound':{title:'Sight & Sound Top 100',description:'The results of the 2022 international critics’ poll, including shared ranks.',period:'2022 critics’ poll',source:'https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time',entries:sight,cover:[0,1,4]}
 };
+
+// Editorial selections are independent of catalogue ingestion order.
+const editorial=(title,description,rows)=>({title,description,period:'',entries:parse(rows),cover:[0]});
+Object.assign(cinemaCollections,{
+ 'iranian-new-wave':editorial('Iranian New Wave','The formative movement that reshaped Iranian filmmaking.',`
+1969|The Cow|Gaav
+1965|Brick and Mirror|Khesht va Ayeneh
+1969|Qeysar|Gheysar
+1971|The Postman|Postchi
+1972|The Downpour|Ragbar
+1973|A Simple Event|Yek Ettefagh-e Sadeh
+1974|The Traveler|Mossafer
+1974|Still Life|Tabiat-e Bijan
+1976|The Chess Game of the Wind|Chess of the Wind
+1977|The Report|Gozaresh
+`),
+ 'essential-iranian-cinema':editorial('Essential Iranian cinema','A journey through Iranian cinema across generations.',`
+1990|Close-Up|Close Up
+1997|Taste of Cherry
+1987|Where Is the Friend’s House?|Where Is My Friend’s House?
+1994|Through the Olive Trees
+1999|The Wind Will Carry Us
+1995|The White Balloon
+1997|Children of Heaven
+2000|The Circle
+2006|Offside
+2009|About Elly
+2011|A Separation
+2016|The Salesman
+2018|3 Faces
+2022|No Bears
+`),
+ 'essential-hong-kong-cinema':editorial('Essential Hong Kong cinema','Crime, romance, martial arts and the extraordinary range of Hong Kong filmmaking.',`
+2000|In the Mood for Love
+1994|Chungking Express
+1989|The Killer
+1986|A Better Tomorrow
+1992|Hard Boiled
+2002|Infernal Affairs
+1987|A Chinese Ghost Story
+1995|Fallen Angels
+1997|Happy Together
+1991|Once Upon a Time in China
+1985|Police Story
+1999|The Mission
+2004|Kung Fu Hustle
+2004|2046
+2005|Election
+`),
+ 'essential-korean-cinema':editorial('Essential Korean cinema','Landmark contemporary and classic Korean films.',`
+2003|Memories of Murder
+2019|Parasite
+2003|Oldboy|Old Boy
+2016|The Handmaiden
+2018|Burning
+2009|Mother
+2007|Secret Sunshine
+2010|Poetry
+2000|Joint Security Area
+2005|A Bittersweet Life
+2016|The Wailing
+2008|The Chaser
+1960|The Housemaid
+2002|Oasis
+2022|Decision to Leave
+`),
+ 'essential-japanese-cinema':editorial('Essential Japanese cinema','Explore the breadth of Japanese film, from classical masters to contemporary auteurs.',`
+1953|Tokyo Story
+1954|Seven Samurai
+1950|Rashomon
+1952|Ikiru
+1953|Ugetsu|Ugetsu Monogatari
+1962|Harakiri|Seppuku
+1964|Woman in the Dunes
+1959|Floating Weeds
+1963|High and Low
+1985|Ran
+1997|Cure
+2001|Spirited Away
+2008|Still Walking
+2018|Shoplifters
+2021|Drive My Car
+`),
+ 'essential-taiwanese-cinema':editorial('Essential Taiwanese cinema','Generations of Taiwanese filmmakers observing history, family and urban life.',`
+1991|A Brighter Summer Day
+2000|Yi Yi
+1989|A City of Sadness
+1985|A Time to Live, a Time to Die|The Time to Live and the Time to Die
+1986|Dust in the Wind
+1994|Vive L’Amour|Vive L'amour
+1992|Rebels of the Neon God
+1994|Eat Drink Man Woman
+1998|The Hole
+2001|Millennium Mambo
+2003|Goodbye, Dragon Inn
+2015|The Assassin
+`),
+ 'romantic-dramas':editorial('Intelligent romantic dramas','Love stories with emotional complexity, ambiguity and a distinctive cinematic voice.',`
+1995|Before Sunrise
+2004|Before Sunset
+2013|Before Midnight
+2000|In the Mood for Love
+1994|Three Colors: Red|Three Colours: Red
+1993|The Age of Innocence
+2019|Portrait of a Lady on Fire
+1987|Wings of Desire
+2004|Eternal Sunshine of the Spotless Mind
+2013|Her
+2015|Carol
+2017|Phantom Thread
+2022|Decision to Leave
+1945|Brief Encounter
+1964|The Umbrellas of Cherbourg
+`),
+ 'cinema-of-longing':editorial('Cinema of longing','Distance, memory, missed connections and the things left unsaid.',`
+1984|Paris, Texas
+1991|The Double Life of Véronique
+2000|In the Mood for Love
+2003|Lost in Translation
+1995|The Bridges of Madison County
+1960|L’Avventura|L'Avventura
+1961|La Notte
+1987|Wings of Desire
+1997|Happy Together
+2004|2046
+1975|Mirror|The Mirror
+2011|The Tree of Life
+2019|Portrait of a Lady on Fire
+`),
+ 'psychological-thrillers':editorial('Psychological thrillers','Films that turn perception, identity and uncertainty into suspense.',`
+1958|Vertigo
+1960|Psycho
+1966|Persona
+1974|The Conversation
+1976|Taxi Driver
+1991|The Silence of the Lambs
+1997|Cure
+1997|Perfect Blue
+2001|Mulholland Drive
+2000|Memento
+2010|Black Swan
+2014|Gone Girl
+2016|The Handmaiden
+2018|Burning
+`),
+ 'coming-of-age':editorial('Coming of age','Distinctive stories of youth, discovery and growing up.',`
+1959|The 400 Blows
+1973|American Graffiti
+1986|Stand by Me
+1991|A Brighter Summer Day
+1995|Whisper of the Heart
+2000|Almost Famous
+2001|Y Tu Mamá También
+2008|Let the Right One In
+2014|Boyhood
+2016|Moonlight
+2017|Lady Bird
+2018|Eighth Grade
+2019|Little Women
+`),
+ 'women-directors':editorial('Women behind the camera','A selection of distinctive films directed by women.',`
+1962|Cléo from 5 to 7|Cleo from 5 to 7
+1975|Jeanne Dielman, 23 quai du Commerce, 1080 Bruxelles
+1993|The Piano
+1999|Beau Travail
+2000|The Gleaners and I
+2003|Lost in Translation
+2008|Wendy and Lucy
+2009|Fish Tank
+2011|We Need to Talk About Kevin
+2016|Toni Erdmann
+2017|Lady Bird
+2019|Portrait of a Lady on Fire
+2019|The Farewell
+2020|Nomadland
+`)
+});

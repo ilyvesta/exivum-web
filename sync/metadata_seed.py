@@ -11,6 +11,11 @@ from pathlib import Path
 from urllib.parse import urlencode
 import sync_catalogue as base
 
+EDITORIAL_COLLECTIONS=(
+    "iranian-new-wave","essential-iranian-cinema","essential-hong-kong-cinema",
+    "essential-korean-cinema","essential-japanese-cinema","essential-taiwanese-cinema",
+    "romantic-dramas","cinema-of-longing","psychological-thrillers","coming-of-age","women-directors",
+)
 MAX_BYTES=8_000_000
 MAX_SEED=5003
 def read_seeds(directory):
@@ -68,9 +73,9 @@ def _award_rows(extended=False):
             if ids:
                 yield from base.api("sync/pending?"+urlencode([("id",i) for i in dict.fromkeys(ids)]))["items"]
 
-def _cinema_rows(extended=False):
+def _cinema_rows(extended=False,editorial=False):
     for page in range(6):
-        for collection in ('french-new-wave','italian-neorealism','new-hollywood','sight-and-sound')+ (('japanese-new-wave','german-expressionism','hong-kong-new-wave') if extended else ()):
+        for collection in ('french-new-wave','italian-neorealism','new-hollywood','sight-and-sound')+ (('japanese-new-wave','german-expressionism','hong-kong-new-wave') if extended else ())+(EDITORIAL_COLLECTIONS if editorial else ()):
             result=base.api(f'collections?collection={collection}&page={page}')
             if result.get('catalogueAvailable') is not True:continue
             ids=[r['film']['id'] for r in result.get('items',[]) if r.get('film') and r['film'].get('status')=='pending']
@@ -84,7 +89,7 @@ def _provider_rows():
     for page in (1,2):
         for kind,api_kind in (("movie","movie"),("series","tv")):
             for historical in (False,True):
-                path=f"discover/{api_kind}" if historical else f"{api_kind}/popular"
+                path=f"discover/{api_kind}" if historical else f"trending/{api_kind}/week"
                 params={"language":"en-US","page":page}
                 if historical:params.update(sort_by="vote_count.desc",include_adult="false")
                 result=base.tmdb(path,**params)
@@ -150,7 +155,7 @@ def enrich_priority(limit,directory=None):
     capabilities=base.api("health") if counts["attempted"]<limit else {}
     if counts["attempted"]<limit:
         if capabilities.get("cinemaCollections"):
-            for award,cinema in zip_longest(_award_rows(capabilities.get("festivalCollections") is True),_cinema_rows(capabilities.get("extendedCinemaCollections") is True)):
+            for award,cinema in zip_longest(_award_rows(capabilities.get("festivalCollections") is True),_cinema_rows(capabilities.get("extendedCinemaCollections") is True,capabilities.get("editorialCollections") is True)):
                 for row,bucket in ((award,"award"),(cinema,"cinema")):
                     if row and counts["award_attempted"]+counts["cinema_attempted"]<cap(50):
                         attempt(row,bucket)
