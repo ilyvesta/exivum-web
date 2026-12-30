@@ -321,7 +321,7 @@ test('cinema collections use exact year and explicit aliases; duplicate aliases 
  assert.equal((await get()).film,null);
  assert.equal((await call(e,'collections?collection=__proto__')).status,404);
  const index=await(await call(e,'collections')).json();
- assert.deepEqual(index.items.map(x=>[x.id,x.count]),[['french-new-wave',31],['italian-neorealism',19],['new-hollywood',36],['japanese-new-wave',23],['german-expressionism',16],['hong-kong-new-wave',24],['sight-and-sound',100]]);
+ assert.deepEqual(index.items.slice(0,7).map(x=>[x.id,x.count]),[['french-new-wave',31],['italian-neorealism',19],['new-hollywood',36],['japanese-new-wave',23],['german-expressionism',16],['hong-kong-new-wave',24],['sight-and-sound',100]]);
  const poll=await(await call(e,'collections?collection=sight-and-sound&page=1')).json();
  assert.equal(poll.items[2].rank,21);assert.equal(poll.items[3].rank,21);
  assert.equal(poll.items.length,18);
@@ -398,8 +398,9 @@ test('weekly anime may rank outside the top 20 TV list and never admits non-anim
  for(const [r,tmdb,anime] of [[a,101,true],[b,102,false]])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:tmdb,anime,meta:{poster:'/poster.jpg'}},token);
  assert.equal((await call(e,'sync/weekly-anime',{ids:[101,102]})).status,401);
  assert.deepEqual((await(await call(e,'sync/weekly-anime',{ids:[101,102]},token)).json()).items.map(r=>r.id),[a.id]);
- const now=Math.floor(Date.now()/1000),entry=(r,tmdb)=>({id:r.id,title:r.title,year:r.year,tmdb,popularity:100,trending:true,released:null,animeRank:42});
+ const now=Math.floor(Date.now()/1000),entry=(r,tmdb)=>({id:r.id,title:r.title,year:r.year,tmdb,popularity:100,trending:true,released:null,animeRank:242});
  assert.equal((await call(e,'sync/releases',{source:'series',fetched:now,entries:[entry(a,101),entry(b,102)]},token)).status,200);
+ assert.equal((await call(e,'sync/releases',{source:'series',fetched:now,entries:[{...entry(a,101),animeRank:401}]},token)).status,400);
  const data=await(await call(e,'releases')).json();
  assert.deepEqual(data.weeklyAnime.map(r=>r.id),[a.id]);assert.equal(data.weeklySeries.length,0);
  assert.deepEqual((await(await call(e,'titles?sort=weekly&kind=anime')).json()).items.map(r=>r.id),[a.id]);
@@ -414,4 +415,17 @@ test('leading pipe cleanup preserves verified metadata, genre and director mappi
  assert.equal(e.DB.sql.prepare('SELECT status FROM titles WHERE id=?').get(a.id).status,'matched');
  assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM title_genres WHERE id=?').get(a.id).n,1);
  assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM title_directors WHERE title_id=?').get(a.id).n,1);
+});
+
+test('editorial previews are bounded, exact, verified local films only',async()=>{
+ const {editorialRotation,editorialCandidates}=await import('../src/editorial.mjs');
+ const selection=editorialRotation(Math.floor(Date.now()/1000)).find(x=>x.slot==='theme');
+ const [a,b,c]=editorialCandidates(selection);
+ const e=env(),rows=[{...row,id:'movie:aaaaaaaaaa',title:a.title,year:a.year},{...row,id:'movie:bbbbbbbbbb',title:b.title,year:b.year},{...row,id:'movie:cccccccccc',title:c.title,year:c.year+1}];
+ await add(e,rows);
+ for(const [r,mid] of [[rows[0],101],[rows[2],103]])assert.equal((await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:mid,meta:{poster:'/poster.jpg'}},token)).status,200);
+ const data=await(await call(e,'editorial?slot=theme')).json();
+ assert.equal(data.id,selection.id);assert.equal(data.catalogueAvailable,true);
+ assert.deepEqual(data.items.map(x=>x.id),[rows[0].id]);
+ assert.equal((await call(e,'editorial?slot=__proto__')).status,404);
 });

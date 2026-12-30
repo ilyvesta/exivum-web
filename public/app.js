@@ -60,7 +60,7 @@ function card(r, {kind = 'all', released = false} = {}) {
   const visual = poster(r);
   const score = rating(r);
   const meta = [
-    r.latest ? `S${r.latest.season} E${r.latest.episode}` : released && r.releaseDate ? dateText(r.releaseDate) : r.year,
+    r.latest ? `S${String(r.latest.season).padStart(2,'0')} · E${String(r.latest.episode).padStart(2,'0')}${r.releaseDate?' · '+dateText(r.releaseDate):''}` : released && r.releaseDate ? dateText(r.releaseDate) : r.year,
     kind === 'all' || (kind === 'series' && r.anime) ? kindLabel(r) : null,
     score ? score : null
   ].filter(Boolean);
@@ -180,20 +180,14 @@ function featureCarousel(items) {
 const mergeRanked = (...lists) => [...new Map(lists.flat().map(r=>[r.id,r])).values()];
 function episodeSection(rows, all=false) {
   if (!rows.length) return all ? el('section',{class:'section'},el('h1',{},'Latest episodes'),empty('No new episodes to show.',link('/browse/series?sort=popular','Browse series','button secondary'))) : null;
-  return el('section',{class:'section episode-section'},
-    el('div',{class:'section-head'},el(all?'h1':'h2',{},'Latest episodes'),all?null:moreLink('/latest','Latest episodes')),
-    el('div',{class:all?'episode-list episode-full':'episode-list',tabindex:all?null:'0','aria-label':'Latest episodes'},rows.map(r=>
-      el('a',{class:'episode-card',href:pageFor(r)},poster(r),
-        el('div',{class:'episode-caption'},el('h3',{},r.title),
-          el('p',{},`S${String(r.latest.season).padStart(2,'0')} · E${String(r.latest.episode).padStart(2,'0')}`,
-            r.releaseDate ? ' · '+dateText(r.releaseDate) : null)),
-        el('span',{class:'episode-arrow','aria-hidden':'true'},'›')))));
+  return all ? el('section',{class:'section'},el('h1',{},'Latest episodes'),cardGrid(rows,{kind:'series'})) : section('Latest episodes',rows,'/latest',true,{kind:'series'});
 }
 const GENRES = ['Action','Adventure','Animation','Comedy','Crime','Documentary','Drama','Family','Fantasy','History','Horror','Mystery','Romance','Science Fiction','Thriller','War','Western','Action & Adventure','Sci-Fi & Fantasy'];
 async function home() {
-  const [recent,anime,popMovies,popSeries,feed] = await Promise.all([
+  const [recent,anime,popMovies,popSeries,feed,...editorial] = await Promise.all([
     ...['verified=1','kind=anime&sort=popular&verified=1','kind=movie&sort=popular&verified=1','kind=series&sort=popular&verified=1'].map(q=>api('titles?'+q)),
-    api('releases').catch(()=>({movies:[],episodes:[],popularMovies:[],popularSeries:[]}))
+    api('releases').catch(()=>({movies:[],episodes:[],popularMovies:[],popularSeries:[]})),
+    ...['awards','national','movement','theme'].map(slot=>api('editorial?slot='+slot).catch(()=>null))
   ]);
   const weeklyMovies=feed.weeklyMovies||[],weeklySeries=(feed.weeklySeries||[]).filter(r=>!r.anime),weeklyAnime=feed.weeklyAnime|| (feed.weeklySeries||[]).filter(r=>r.anime);
   const popularMovies=mergeRanked(weeklyMovies,popMovies.items), popularSeries=mergeRanked(feed.weeklySeries||[],popSeries.items);
@@ -210,17 +204,19 @@ async function home() {
   const seriesRail=(weeklySeries.length?weeklySeries:distinct(popularSeries.filter(r=>!r.anime))).slice(0,18); seriesRail.forEach(r=>seen.add(displayKey(r)));
   const animeRail=(weeklyAnime.length?weeklyAnime:distinct(mergeRanked(popularSeries.filter(r=>r.anime),anime.items))).slice(0,18); animeRail.forEach(r=>seen.add(displayKey(r)));
   const newItems=distinct(recent.items.filter(r=>r.status==='matched'&&r.meta?.poster)).slice(0,18);
-  const awards = el('section',{class:'section'},el('div',{class:'section-head'},el('h2',{},'Explore cinema'),moreLink('/discover','collections')),el('div',{class:'award-links'},
-    link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link'),link('/discover/french-new-wave','French New Wave','award-link'),link('/discover/sight-and-sound','Sight & Sound Top 100','award-link')));
+  const editorialRows=editorial.filter(c=>c?.catalogueAvailable).map(c=>c.items.length?
+    section(c.title,c.items,c.href,true,{kind:'movie'}):
+    el('section',{class:'section'},el('div',{class:'section-head'},el('h2',{},c.title),moreLink(c.href,c.title))));
+  const explore=el('section',{class:'section'},el('div',{class:'section-head'},el('h2',{},'Explore cinema'),moreLink('/discover','collections')));
   const surprise=el('button',{class:'button secondary',disabled:pool.length?null:'',onclick:()=>{if(pool.length)go(pageFor(pool[Math.floor(Math.random()*pool.length)]))}},'Surprise me');
   const discovery=el('section',{class:'section discovery'},el('div',{class:'section-head'},el('h2',{},'Explore by decade'),surprise),
     el('div',{class:'decade-grid'},[2020,2010,2000,1990,1980,1970,1960,1950].map(n=>link('/browse/all?decade='+n,n+'s','filter-chip'))),
     pool.some(r=>r.meta?.genres?.length)?el('div',{class:'genre-discovery'},el('h2',{},'Browse by genre'),el('div',{class:'chips'},GENRES.map(g=>link('/browse/all?'+new URLSearchParams({genre:g}),g,'filter-chip')))):null);
   return [featureCarousel(featured),episodeSection(episodes),
     section('New film releases',releases,'/new-releases',true,{kind:'movie',released:true}),
-    section(weeklyMovies.length?'Trending movies this week':'Popular movies',movieRail,'/browse/movie?sort='+(weeklyMovies.length?'weekly':'popular'),true,{kind:'movie'}),
     section(weeklySeries.length?'Trending series this week':'Popular series',seriesRail,'/browse/series?sort='+(weeklySeries.length?'weekly':'popular'),true,{kind:'series'}),
-    section(weeklyAnime.length?'Trending anime this week':'Anime',animeRail,'/browse/anime?sort='+(weeklyAnime.length?'weekly':'popular'),true,{kind:'anime'}),awards,
+    section(weeklyMovies.length?'Trending movies this week':'Popular movies',movieRail,'/browse/movie?sort='+(weeklyMovies.length?'weekly':'popular'),true,{kind:'movie'}),
+    section(weeklyAnime.length?'Trending anime this week':'Anime',animeRail,'/browse/anime?sort='+(weeklyAnime.length?'weekly':'popular'),true,{kind:'anime'}),...editorialRows,explore,
     newItems.length?section('New to Exivum Catalogue',newItems,'/browse/all?sort=recent&verified=1',true):link('/browse/all?sort=recent&verified=1','New to Exivum Catalogue','text-link'),discovery];
 }
 
@@ -308,7 +304,7 @@ async function discoverPage(url) {
     const d=await api('collections');
     const cards=d.items.map(c=>el('a',{href:'/discover/'+c.id,class:'collection-tile'},
       c.covers.length?el('div',{class:'collection-art','aria-hidden':'true'},c.covers.map(r=>poster(r))):null,
-      el('div',{class:'collection-copy'},el('h2',{},c.title),el('p',{class:'collection-period'},c.period+' · '+c.count+' films'),el('p',{},c.description))));
+      el('div',{class:'collection-copy'},el('h2',{},c.title),el('p',{class:'collection-period'},[c.period,c.count+' films'].filter(Boolean).join(' · ')),el('p',{},c.description))));
     return [pageTitle('Discover'),el('section',{class:'collection-grid','aria-label':'Cinema collections'},cards),
       el('section',{class:'section'},el('h2',{},'Awards'),el('div',{class:'award-links'},
         link('/awards/best-picture','Oscar Best Picture winners','award-link'),link('/awards/cannes','Cannes top prize winners','award-link'),link('/awards/venice','Venice Golden Lion winners','award-link'),link('/awards/berlin','Berlin Golden Bear winners','award-link')))];

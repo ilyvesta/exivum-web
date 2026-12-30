@@ -13,7 +13,7 @@ export function validateFeed(body,now){
   if(!e||!pattern.test(e.id)||typeof e.title!=='string'||!e.title.trim()||e.title.length>240||!(e.year===null||Number.isInteger(e.year)&&e.year>=1870&&e.year<=2200)||!Number.isSafeInteger(e.tmdb)||e.tmdb<=0||typeof e.popularity!=='number'||!Number.isFinite(e.popularity)||e.popularity<0||e.popularity>1e9||typeof e.trending!=='boolean')return null;
   const r={id:e.id,title:e.title,year:e.year,tmdb:e.tmdb,popularity:e.popularity,trending:e.trending};
   if(e.weekRank!=null){if(!Number.isSafeInteger(e.weekRank)||e.weekRank<1||e.weekRank>20)return null;r.weekRank=e.weekRank;}
-  if(e.animeRank!=null){if(source!=='series'||!Number.isSafeInteger(e.animeRank)||e.animeRank<1||e.animeRank>100)return null;r.animeRank=e.animeRank;}
+  if(e.animeRank!=null){if(source!=='series'||!Number.isSafeInteger(e.animeRank)||e.animeRank<1||e.animeRank>400)return null;r.animeRank=e.animeRank;}
   if(e.released!==null){
    if(!validDay(e.released)||e.released>day(now)||e.released<day(now-(source==='movie'?14:7)*86400))return null;
    r.released=e.released;

@@ -20,7 +20,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('heading',name='Trending movies this week')).to_be_visible()
         expect(page.get_by_role('heading',name='Trending series this week')).to_be_visible()
         headings=page.locator('#app section > .section-head h2').all_text_contents()
-        assert headings[:4]==['Latest episodes','New film releases','Trending movies this week','Trending series this week'],headings
+        assert headings[:4]==['Latest episodes','New film releases','Trending series this week','Trending movies this week'],headings
         for section in page.locator('#app section').all():
             ids=section.locator('.rail .card').evaluate_all('(els)=>els.map(e=>e.getAttribute("href"))')
             assert len(ids)==len(set(ids)), 'duplicate titles in a single rail'
@@ -28,6 +28,9 @@ with sync_playwright() as p:
             rail=page.locator('#app section').filter(has=page.get_by_role('heading',name=name,exact=True))
             expect(rail.locator('.rail .card')).to_have_count(2)
         expect(page.get_by_role('heading',name='Trending anime this week')).to_be_visible()
+        assert len(headings)>=10,headings
+        for name in headings[5:9]:
+            expect(page.locator('#app section').filter(has=page.get_by_role('heading',name=name,exact=True)).get_by_role('link',name='View all')).to_be_visible()
         expect(page.get_by_text('Synthetic Title Only',exact=True)).to_have_count(0)
         hero=page.locator('.feature-frame')
         first=hero.locator('h1').inner_text()

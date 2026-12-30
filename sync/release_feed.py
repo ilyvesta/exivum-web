@@ -122,14 +122,14 @@ def confirm_home_dates(entries,today,enabled):
         if first and today-timedelta(days=14)<=first<=today:r['released']=first.isoformat()
     return entries
 
-def weekly_anime(parts,entries):
-    # TMDB has no anime-only weekly endpoint. Scan its first five weekly TV
+def weekly_anime(parts,entries,rank_max=400):
+    # TMDB has no anime-only weekly endpoint. Scan its first twenty weekly TV
     # pages, filter Japanese animation by provider genre/origin, then intersect
     # verified catalogue IDs. Rank is the real TV weekly position, not a
     # historical popularity score or an invented anime rank.
     ranked={}
     try:
-        for page in range(1,6):
+        for page in range(1,1+min(20,max(1,rank_max//20))):
             data=base.tmdb('trending/tv/week',page=page,language='en-US')
             for i,r in enumerate(data.get('results',[])):
                 mid=r.get('id')
@@ -139,7 +139,8 @@ def weekly_anime(parts,entries):
     except base.TMDBRequestError:
         print('Weekly anime provider unavailable; existing TV weekly ranks retained',flush=True);return entries
     if not ranked:return entries
-    rows=base.api('sync/weekly-anime',{'ids':list(ranked)})['items']
+    ids=list(ranked)
+    rows=[r for start in range(0,len(ids),100) for r in base.api('sync/weekly-anime',{'ids':ids[start:start+100]})['items']]
     candidates=[{'id':r['id'],'tmdb':r['tmdb_id'],'popularity':ranked[r['tmdb_id']][1],'trending':True,'weekRank':None,'animeRank':ranked[r['tmdb_id']][0],'released':None} for r in rows if r['tmdb_id'] in ranked]
     verified=verified_entries(parts,'series',candidates)
     by_id={r['id']:r for r in entries}
@@ -151,7 +152,7 @@ def weekly_anime(parts,entries):
     selected={r['id']:r for r in [*primary,*anime,*entries]}
     return list(selected.values())[:MAX_ENTRIES]
 
-def refresh(kind,enabled=False,anime_enabled=False):
+def refresh(kind,enabled=False,anime_enabled=False,rank_max=100):
     parts=base.connect(kind)
     try:
         now=time.time();today=datetime.fromtimestamp(now,LAGOS).date()
@@ -164,7 +165,7 @@ def refresh(kind,enabled=False,anime_enabled=False):
         candidates=(movie_candidates if kind=='movie' else series_candidates)(data,today)
         entries=verified_entries(parts,kind,candidates)
         if kind=='movie':entries=confirm_home_dates(entries,today,enabled)
-        elif enabled and anime_enabled:entries=weekly_anime(parts,entries)
+        elif enabled and anime_enabled:entries=weekly_anime(parts,entries,rank_max)
         result=base.api('sync/releases',{'source':kind,'fetched':int(data['fetched_at']),'entries':entries})
         print(kind,'candidate identities',len(candidates),'verified entries',len(entries),'dated releases',sum(r['released'] is not None for r in entries),'website snapshot changed',result.get('changed'),flush=True)
     finally:
@@ -177,7 +178,7 @@ def main():
         time.sleep(15)
     else:raise RuntimeError('Release feed deployment not ready')
     enabled=os.getenv('TMDB_ENABLED','yes')!='no' and bool(os.getenv('TMDB_READ_TOKEN'))
-    for kind in ('movie','series'):refresh(kind,enabled,health.get('weeklyAnime') is True)
+    for kind in ('movie','series'):refresh(kind,enabled,health.get('weeklyAnime') is True,health.get('weeklyAnimeRankMax',100))
     counts=base.api('releases')
     print('Visible website feed:',{k:len(counts[k]) for k in ('movies','episodes','popularMovies','popularSeries','weeklyAnime')},flush=True)
 
