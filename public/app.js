@@ -1,3 +1,4 @@
+import {featuredSelection,MAX_FEATURED} from './featured.js';
 import {moviePanel, seriesPanel} from './downloads.js';
 import {installSuggestions} from './suggestions.js';
 import {readList, toggleList} from './watchlist.js';
@@ -98,7 +99,7 @@ function hero(r) {
 let stopFeature = () => {};
 function featureCarousel(items) {
   const unique = [...new Map(items.map(r => [r.id,r])).values()];
-  const artwork = unique.filter(r => r.status==='matched' && pic(r.meta?.backdrop,'w1280')).slice(0,5);
+  const artwork = unique.filter(r => r.status==='matched' && pic(r.meta?.backdrop,'w1280')).slice(0,MAX_FEATURED);
   const pool = artwork.length ? artwork : unique.filter(r=>r.status==='matched').slice(0,3);
   let index=0, gesture=null, swipedAt=0, elapsed=0, last=0, frame=0, holding=false, focused=false, visible=true;
   const duration=8000, motion=matchMedia('(prefers-reduced-motion: reduce)');
@@ -192,9 +193,8 @@ async function home() {
   const weeklyMovies=feed.weeklyMovies||[],weeklySeries=(feed.weeklySeries||[]).filter(r=>!r.anime),weeklyAnime=feed.weeklyAnime|| (feed.weeklySeries||[]).filter(r=>r.anime);
   const popularMovies=mergeRanked(weeklyMovies,popMovies.items), popularSeries=mergeRanked(feed.weeklySeries||[],popSeries.items);
   const pool=mergeRanked(popularMovies,popularSeries);
-  const withArt=rows=>rows.filter(r=>r.meta?.backdrop), recentFilms=withArt(feed.movies||[]), series=withArt(popularSeries.filter(r=>!r.anime)), ani=withArt(mergeRanked(popularSeries.filter(r=>r.anime),anime.items)), movies=withArt(popularMovies);
-  const chosen=mergeRanked(recentFilms.slice(0,2),series.slice(0,1),ani.slice(0,1),movies.filter(r=>!recentFilms.slice(0,2).some(x=>x.id===r.id)).slice(0,1));
-  const featured=mergeRanked(chosen,recentFilms,movies,series,ani,feed.movies||[],popularMovies,popularSeries);
+  const selected=featuredSelection({weeklyMovies,releases:feed.movies||[],weeklySeries,weeklyAnime,popularMovies,popularSeries,anime:anime.items,editorial});
+  const featured=selected.length?selected:mergeRanked(weeklyMovies,feed.movies||[],weeklySeries,weeklyAnime,popularMovies,popularSeries);
   const episodes=(feed.episodes||[]).slice(0,12), releases=(feed.movies||[]).slice(0,18);
   // Avoid repeating recent entries again in the lower discovery collections.
   const displayKey=r=>r.status==='matched'&&r.tmdb_id?r.kind+':tmdb:'+r.tmdb_id:r.id;
@@ -221,10 +221,10 @@ async function home() {
 }
 
 async function browse(url) {
-  const kind=url.pathname.split('/')[2]||'all', q=url.searchParams.get('q')||'', sort=url.searchParams.get('sort')||'recent', year=url.searchParams.get('year')||'', genre=url.searchParams.get('genre')||'', decade=url.searchParams.get('decade')||'', verified=url.searchParams.get('verified')==='1'?'1':'', page=Math.min(100,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0));
+  const kind=url.pathname.split('/')[2]||'all', q=url.searchParams.get('q')||'', sort=url.searchParams.get('sort')||(q?'relevance':'recent'), year=url.searchParams.get('year')||'', genre=url.searchParams.get('genre')||'', decade=url.searchParams.get('decade')||'', verified=url.searchParams.get('verified')==='1'?'1':'', page=Math.min(100,Math.max(0,parseInt(url.searchParams.get('page')||'0')||0));
   const params=new URLSearchParams({kind,q,sort,year,genre,decade,verified,page}), data=await api('titles?'+params);
   const filter=el('form',{class:'filters'},
-    field('Sort by',el('select',{name:'sort'},el('option',{value:'recent'},'Recently added'),el('option',{value:'popular'},'Most popular'),el('option',{value:'weekly'},'Trending this week'))),
+    field('Sort by',el('select',{name:'sort'},q?el('option',{value:'relevance'},'Best match'):null,el('option',{value:'recent'},'Recently added'),el('option',{value:'popular'},'Most popular'),el('option',{value:'weekly'},'Trending this week'))),
     field('Genre',el('select',{name:'genre'},el('option',{value:''},'All genres'),GENRES.map(g=>el('option',{value:g},g)))),
     field('Decade',el('select',{name:'decade'},el('option',{value:''},'All decades'),[2020,2010,2000,1990,1980,1970,1960,1950,1940,1930,1920].map(n=>el('option',{value:n},n+'s')))),
     field('Release year',el('input',{name:'year',type:'number',min:1870,max:2200,value:year,placeholder:'Any year'})),

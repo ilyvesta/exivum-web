@@ -429,3 +429,19 @@ test('editorial previews are bounded, exact, verified local films only',async()=
  assert.deepEqual(data.items.map(x=>x.id),[rows[0].id]);
  assert.equal((await call(e,'editorial?slot=__proto__')).status,404);
 });
+
+test('exact verified title outranks recent and popular variants in search and suggestions',async()=>{
+ const e=env(),a={...row,title:'The Dark Knight',year:2008,count:147,hits:1,added:1},
+ b={...row,id:'movie:bbbbbbbbbb',title:'The Dark Knight',year:2026,count:6,hits:999,added:999},
+ c={...row,id:'movie:cccccccccc',title:'The Dark Knight Rises',year:2012,count:500,hits:9999,added:1000},
+ d={...row,id:'movie:dddddddddd',title:'The Dark Knight Official Trailer',year:null,count:1,hits:99999,added:1001};
+ await add(e,[a,b,c,d]);
+ await call(e,'sync/metadata',{id:a.id,digest:a.digest,status:'matched',tmdb_id:155,meta:{poster:'/poster.jpg',genres:['Drama']}},token);
+ await call(e,'sync/metadata',{id:c.id,digest:c.digest,status:'matched',tmdb_id:49026,meta:{poster:'/poster.jpg',genres:['Drama']}},token);
+ for(const r of [a,c])e.DB.sql.prepare('INSERT OR IGNORE INTO title_genres(genre,id,added,hits) VALUES(?,?,?,?)').run('Drama',r.id,r.added,r.hits);
+ for(const query of ['titles?q=The%20Dark%20Knight','titles?q=The%20Dark%20Knight&sort=popular','suggest?q=The%20Dark%20Knight','titles?q=The%20Dark%20Knight&year=2008','titles?q=The%20Dark%20Knight&genre=Drama']){
+   const data=await(await call(e,query)).json();assert.equal(data.items?.[0]?.id,a.id,query);
+ }
+ const exact=await(await call(e,'titles?q=The%20Dark%20Knight%20Official%20Trailer')).json();
+ assert.equal(exact.items[0].id,d.id);
+});

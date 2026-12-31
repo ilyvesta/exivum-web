@@ -94,9 +94,53 @@ def candidates(parts,entries,seeds,limit):
         limit-=1
         if limit<=0:return
 
+# Verified source IDs for reported failures receive first consideration, then
+# the highest-vote identities from the existing independently verified registry.
+REPORTED_SEARCHES=(
+    ('movie:75961a0440','Interstellar',2014,157336),
+    ('movie:9d30c2ec6f','The Godfather',1972,238),
+    ('movie:55d61773bb','The Dark Knight',2008,155),
+)
+
+def prominent_seed_candidates(parts,seeds,limit):
+    if limit<=0:return []
+    reported={i:(title,year,mid) for i,title,year,mid in REPORTED_SEARCHES}
+    ranked=sorted(((i,r) for i,r in seeds.items() if i.startswith('movie:')),
+                  key=lambda pair:(-base.integer(pair[1].get('votes')),pair[0]))
+    # A rotating slice prevents a fixed set of unavailable records blocking the
+    # long tail. Read-only check, same title-import allowance as curated films.
+    head=ranked[:120];tail=ranked[120:1000]
+    offset=(int(datetime.now(timezone.utc).timestamp())//14400*120)%len(tail) if tail else 0
+    pool=dict(head+(tail[offset:]+tail[:offset])[:120])
+    pool={**{i:seeds[i] for i in reported if i in seeds},**pool}
+    checks=[(i,r) for i,r in pool.items() if i not in reported or
+            (base.norm(r['title']),r['year'],r['tmdb'])==(base.norm(reported[i][0]),reported[i][1],reported[i][2])]
+    missing=[]
+    for start in range(0,len(checks),60):
+        group=checks[start:start+60]
+        state=base.api('sync/award-import-state',{'entries':[{'id':i,'tmdb':r['tmdb']} for i,r in group]})
+        seen=set(state['existingIds']);mids=set(state['existingTmdb'])
+        missing.extend((i,r) for i,r in group if i not in seen and r['tmdb'] not in mids)
+        if len(missing)>=limit*3:break
+    if not missing:return []
+    by_id=defaultdict(list)
+    for db in parts:
+        for d in db['films'].find({'_id':{'$in':[i.split(':')[1] for i,_ in missing]},'n':{'$gt':0}},FIELDS,max_time_ms=30000):
+            by_id['movie:'+d['_id']].append(d)
+    result=[]
+    for ident,r in missing:
+        docs=by_id[ident]
+        if len(docs)!=1:continue
+        row=base.identity('movie',docs[0])
+        if not row or verified_id(row,seeds)!=r['tmdb']:continue
+        result.append((row,docs[0],r['tmdb']))
+        if len(result)>=limit:break
+    return result
+
 def publish_awards(limit,directory,send_batch,include_cinema=False,extended=False,editorial=False):
     curated=list(missing_awards(include_cinema,extended,editorial))
     trending=trending_movies() if editorial else []
+    if editorial:trending=[{'title':title,'year':year,'expectedTmdb':mid} for _,title,year,mid in REPORTED_SEARCHES]+trending
     seen=set().union(*(entry_keys(e) for e in trending))
     entries=trending+[e for e in curated if not entry_keys(e).intersection(seen)]
     if not entries:return
@@ -105,7 +149,7 @@ def publish_awards(limit,directory,send_batch,include_cinema=False,extended=Fals
     try:
         # Oversample the read-only candidates because an existing provider binding
         # may hold one even when its display title does not link on the public list.
-        selected=list(candidates(parts,entries,seeds,limit*2))
+        selected=(prominent_seed_candidates(parts,seeds,min(20,limit)) if editorial else [])+list(candidates(parts,entries,seeds,limit*2))
         if not selected:return
         ids=set();mids=set()
         for start in range(0,len(selected),60):
