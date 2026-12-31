@@ -6,6 +6,7 @@ import {editorialRotation,editorialCandidates} from './editorial.mjs';
 import {collapseDisplay,alternateVersions} from './duplicate-display.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
+import {reviewedVisibleSQL} from './catalogue-suppression.mjs';
 import {verifiedSeriesPending} from './verified-series.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,budgetStatus,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
@@ -61,7 +62,7 @@ async function cinemaLookup(db,entries){
 }
 export async function route(req,env){
  const u=new URL(req.url),p=u.pathname,db=env.DB,now=Math.floor(Date.now()/1000);
- if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}const directorReady=!!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='title_directors'").first();return json({ok:true,version:'2.10.0',editorialCollections:true,weeklyAnimeRankMax:400,weeklyAnime:true,directorFilmographies:directorReady,weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
+ if(p==='/api/health'&&req.method==='GET'){await db.prepare('SELECT source FROM sync_cursor LIMIT 1').first();if(env.MOVIES){await env.MOVIES.prepare('SELECT id FROM movie_files LIMIT 1').first();await env.MOVIES.prepare('SELECT id FROM title_extra LIMIT 1').first();}const directorReady=!!await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='title_directors'").first();return json({ok:true,version:'2.10.0',editorialCollections:true,weeklyAnimeRankMax:400,weeklyAnime:true,directorFilmographies:directorReady,weeklyTrending:true,extendedCinemaCollections:true,festivalCollections:true,cinemaCollections:true,awardPriorityImport:true,metadataAccounting:true,prominenceRanking:true,budgetStatus:true,releaseFeed:true,releaseEnrichment:true,catalogueQualityGuard:true,qualityGuardRevision:4,reviewedCatalogueSuppression:true,verifiedSeriesEnrichment:true,movieTitleOnly:true,movieFiles:!!env.MOVIES,seasonLinks:env.SERIES_WEB_LINKS==='yes'});}
  if(p.startsWith('/api/director/')&&req.method==='GET'){
    const raw=p.slice('/api/director/'.length),id=Number(raw);
    if(!/^\d{1,10}$/.test(raw)||!Number.isSafeInteger(id)||id<1||id>2147483647)return json({error:'Not found'},404);
@@ -156,7 +157,7 @@ export async function route(req,env){
    }
 
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
-   if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
+   if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');where.push(reviewedVisibleSQL(genre?'t.':''));args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY ${q?searchOrder('t.')+',':''}g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${q?searchOrder()+',':''}${sort} DESC,id LIMIT 25 OFFSET ?`;
    const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),...(q?[raw,raw]:[]),page*24).all()).results;return json({items:(await collapseDisplay(db,rows,fields)).slice(0,24).map(listRow),more:rows.length>24},200,true);
  }

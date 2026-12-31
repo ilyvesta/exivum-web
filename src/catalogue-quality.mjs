@@ -1,3 +1,4 @@
+import {reviewedVisibleSQL} from './catalogue-suppression.mjs';
 // Read-only discovery guard. These are review indicators, never proof of a
 // duplicate or authority to edit/delete a catalogue record. Search and direct
 // links remain intact. Explicit administrator overrides may bypass the guard.
@@ -41,4 +42,4 @@ export function suspiciousTitleSQL(alias=''){
    `(${year} IS NOT NULL AND (${year}<1870 OR ${year}>CAST(strftime('%Y','now') AS INTEGER)+8))`
  ].join(' OR ')}))`;
 }
-export const discoverableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)}`;
+export const discoverableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND ${reviewedVisibleSQL(alias)}`;

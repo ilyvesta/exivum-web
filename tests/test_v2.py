@@ -34,6 +34,18 @@ class V2Tests(unittest.TestCase):
   with patch.object(m,'load_details',side_effect=AssertionError('Unexpected file read')):
    rows,movies=m.build([], 'movie',pairs,True)
   self.assertEqual(movies,[]);self.assertEqual(rows[0]['count'],3);self.assertNotIn('details',rows[0]);self.assertEqual(len(rows[0]['digest']),64)
+ def test_reviewed_source_not_imported_and_canonical_loss_restores(self):
+  from types import SimpleNamespace
+  from unittest.mock import Mock
+  src={'_id':'d0e73f5dc1','t':'Interstellar','y':None,'n':7}
+  target={'_id':'75961a0440','t':'Interstellar','y':2014,'n':161}
+  db={'films':SimpleNamespace(find=Mock(return_value=[target]))}
+  pairs=[(src['_id'],src)]
+  self.assertEqual(m.build([db],'movie',pairs,True),([],[]))
+  target['n']=2
+  self.assertEqual(len(m.build([db],'movie',pairs,True)[0]),1)
+  target['n']=161;src['locked']=True
+  self.assertEqual(len(m.build([db],'movie',pairs,True)[0]),1)
  def test_title_only_resume_and_wider_batches(self):
   db=type('DB',(),{'client':type('C',(),{'close':lambda s:None})()})();pairs=[('123456789a',{'_id':'123456789a','t':'Example','n':1})]
   with patch.object(m.base,'connect',return_value=[db]),patch.object(m.base,'api',return_value={'cursor':'1234567890'}),patch.object(m,'title_page',side_effect=[pairs,[]]) as page,patch.object(m,'send_batch') as send,patch.object(m,'push') as push:
