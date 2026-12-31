@@ -1,0 +1,28 @@
+name: Exivum canonical replacements
+on:
+  push:
+    branches: [main]
+    paths: ['sync/canonical_priority.py', '.github/workflows/canonical-priority.yml', 'src/catalogue-suppression.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: exivum-catalogue-sync
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'pymongo>=4.9,<5'
+      - name: Publish verified replacement titles within existing write budget
+        env:
+          EXIVUM_URL: ${{ secrets.EXIVUM_URL }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FILM_MONGO_URI: ${{ secrets.FILM_MONGO_URI }}
+          FILM_DB: ${{ secrets.FILM_DB }}
+        run: python sync/canonical_priority.py
