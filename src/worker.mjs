@@ -33,6 +33,14 @@ async function auth(req,env,key){if(!env[key]||env[key].length<32)return false; 
 async function body(req){const len=Number(req.headers.get('content-length')||0);if(len>500000)throw Error('Payload too large');const reader=req.body?.getReader();if(!reader)throw Error('Body required');let total=0,chunks=[];while(true){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>500000){await reader.cancel();throw Error('Payload too large');}chunks.push(value);}const all=new Uint8Array(total);let off=0;for(const c of chunks){all.set(c,off);off+=c.length;}return JSON.parse(new TextDecoder().decode(all));}
 const storageFull=async db=>{const r=await db.prepare('SELECT 1').all();return Number(r.meta?.size_after||0)>=430000000;};
 const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
+// Exact title beats recency and hit count. Within the same title, a verified
+// provider binding beats unresolved years; related/technical rows remain searchable.
+function searchOrder(alias=''){
+ const title=`lower(trim(ltrim(${alias}title,' |')))`;
+ const suspect=`(${suspiciousTitleSQL(alias)} OR (${alias}status<>'matched' AND (instr(' '||${title}||' ',' trailer ')>0 OR (${alias}year IS NULL AND ${title} GLOB '* part[0-9]*'))))`;
+ return `CASE WHEN ${title}=lower(?) THEN 0 WHEN ${suspect} THEN 3 WHEN instr(${title},lower(?))=1 THEN 1 ELSE 2 END,CASE WHEN ${alias}status='matched' AND ${alias}tmdb_id>0 THEN 0 WHEN ${alias}year IS NOT NULL THEN 1 ELSE 2 END,${alias}count DESC`;
+}
+
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;
 async function cinemaLookup(db,entries){
  // Exact FTS terms (no broad prefix matching); one bounded query per entry.
@@ -112,20 +120,20 @@ export async function route(req,env){
    if(raw.length<3||!q)return json({items:[]},200,true);
    // FTS bounds the candidate set. Exact title and leading title-prefix matches
    // take precedence over catalogue hits; suspicious names remain out of suggestions.
-   const rows=(await db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY CASE WHEN lower(title)=lower(?) THEN 0 WHEN instr(lower(title),lower(?))=1 THEN 1 ELSE 2 END,hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
+   const rows=(await db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY ${searchOrder()},hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
    return json({items:(await collapseDisplay(db,rows,fields)).map(listRow)},200,true);
  }
  if(p==='/api/titles'&&req.method==='GET'){
-   const kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery((u.searchParams.get('q')||'').slice(0,120));
+   const raw=(u.searchParams.get('q')||'').trim().slice(0,120),kind=u.searchParams.get('kind')||'',sort=u.searchParams.get('sort')==='popular'?'hits':'added',q=searchQuery(raw);
    const page=Math.min(100,Math.max(0,Number.parseInt(u.searchParams.get('page')||'0',10)||0));let where=[],args=[];
    if(kind==='anime')where.push('anime=1');else if(['movie','series'].includes(kind)){where.push('kind=?');args.push(kind);}
    const year=Number(u.searchParams.get('year')),decade=Number(u.searchParams.get('decade'));if(Number.isInteger(year)&&year>=1870&&year<=2200){where.push('year=?');args.push(year);}else if(Number.isInteger(decade)&&decade>=1870&&decade<=2190&&decade%10===0){where.push('year BETWEEN ? AND ?');args.push(decade,decade+9);}
    const genre=(u.searchParams.get('genre')||'').slice(0,60);
    if(u.searchParams.get('sort')==='weekly'){
      const feed=await readFeed(db,now,fields,listRow);
-     const raw=(u.searchParams.get('q')||'').trim().toLowerCase();
+     const term=raw.toLowerCase();
      const rows=(kind==='movie'?feed.weeklyMovies:kind==='series'?feed.weeklySeries.filter(r=>!r.anime):kind==='anime'?feed.weeklyAnime:[...feed.weeklyMovies,...feed.weeklySeries].sort((a,b)=>a.weekRank-b.weekRank))
-       .filter(r=>(!raw||r.title.toLowerCase().includes(raw))&&(!year||r.year===year)&&(!decade||r.year>=decade&&r.year<=decade+9)&&(!genre||r.meta?.genres?.includes(genre)));
+       .filter(r=>(!term||r.title.toLowerCase().includes(term))&&(!year||r.year===year)&&(!decade||r.year>=decade&&r.year<=decade+9)&&(!genre||r.meta?.genres?.includes(genre)));
      return json({items:rows.slice(page*24,page*24+24),more:rows.length>(page+1)*24},200,true);
    }
    // The unfiltered popular destination is editorial discovery, not a raw
@@ -149,8 +157,8 @@ export async function route(req,env){
 
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
    if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
-   const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${sort} DESC,id LIMIT 25 OFFSET ?`;
-   const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),page*24).all()).results;return json({items:(await collapseDisplay(db,rows,fields)).slice(0,24).map(listRow),more:rows.length>24},200,true);
+   const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY ${q?searchOrder('t.')+',':''}g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${q?searchOrder()+',':''}${sort} DESC,id LIMIT 25 OFFSET ?`;
+   const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),...(q?[raw,raw]:[]),page*24).all()).results;return json({items:(await collapseDisplay(db,rows,fields)).slice(0,24).map(listRow),more:rows.length>24},200,true);
  }
  if(p==='/api/latest'&&req.method==='GET'){
    const rows=(await db.prepare(`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')},l.season AS latest_season,l.episode AS latest_episode,l.stamp AS latest_stamp FROM series_latest l JOIN titles t ON t.id=l.id WHERE l.stamp>=? AND ${discoverableSQL('t.')} AND (json_extract(t.meta,'$.status') IS NULL OR json_extract(t.meta,'$.status') NOT IN ('Ended','Canceled')) ORDER BY l.stamp DESC,l.id LIMIT 24`).bind(now-30*86400).all()).results;
