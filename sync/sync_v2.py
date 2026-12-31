@@ -65,7 +65,7 @@ def series_summary(docs):
     return {'v':2,'seasons':result,'latest':latest,'truncated':truncated}
 
 def title_page(parts,kind,cursor,n):
-    coll='films' if kind=='movie' else 'series_shows';fields=('t','y','n','h','ts') if kind=='movie' else ('title','year','count','hits','added')
+    coll='films' if kind=='movie' else 'series_shows';fields=('t','y','n','h','ts','locked') if kind=='movie' else ('title','year','count','hits','added')
     merged={}
     for db in parts:
         with db[coll].find({'_id':{'$gt':cursor}},{k:1 for k in fields},max_time_ms=30000).sort('_id',1).limit(n) as docs:
@@ -96,7 +96,23 @@ def load_details(parts,kind,ids):
                 else:overflow.add(k)
     return by,overflow
 
+def reviewed_hidden(parts,pairs):
+    # Only query targets if this page contains an exact reviewed source.
+    # Do not count a withheld title as deleted, or alter the keyset cursor.
+    from pathlib import Path
+    rules={r['source']:r for r in json.loads((Path(__file__).resolve().parents[1]/'src/catalogue-suppression.json').read_text())}
+    candidates={k:rules[k] for k,d in pairs if k in rules and d.get('t')==rules[k]['title'] and d.get('y')==rules[k]['year'] and not d.get('locked')}
+    if not candidates:return set()
+    targets={}
+    for db in parts:
+        for d in db['films'].find({'_id':{'$in':list({r['target'] for r in candidates.values()})}},{'t':1,'y':1,'n':1},max_time_ms=30000):
+            targets[d['_id']]=d
+    return {k for k,r in candidates.items() if (t:=targets.get(r['target'])) and t.get('t')==r['target_title'] and t.get('y')==r['target_year'] and base.integer(t.get('n'))>=10}
+
 def build(parts,kind,pairs,title_only=False):
+    if kind=='movie':
+        hidden=reviewed_hidden(parts,pairs)
+        pairs=[(k,d) for k,d in pairs if k not in hidden]
     rows=[];movies=[];ids=[k for k,d in pairs if base.identity(kind,d)]
     if not ids:return rows,movies
     if title_only:

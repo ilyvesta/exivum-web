@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {reviewedVisibleSQL} from '../src/catalogue-suppression.mjs';
+test('exact reviewed sources hidden before pagination; target loss, rename and override restore',()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE titles(id TEXT PRIMARY KEY,title TEXT,year INTEGER,count INTEGER,override INTEGER DEFAULT 0)');
+ const add=db.prepare('INSERT INTO titles(id,title,year,count) VALUES(?,?,?,?)');
+ add.run('movie:d0e73f5dc1','Interstellar',null,7);
+ add.run('movie:75961a0440','Interstellar',2014,161);
+ add.run('movie:7aeaedcd5c','Interstellar',2010,3);
+ const visible=()=>db.prepare('SELECT id FROM titles WHERE '+reviewedVisibleSQL()+' ORDER BY id').all().map(r=>r.id);
+ assert.deepEqual(visible(),['movie:75961a0440','movie:7aeaedcd5c']);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM titles').get().n,3);
+ db.exec("UPDATE titles SET count=2 WHERE id='movie:75961a0440'");
+ assert.equal(visible().length,3);
+ db.exec("UPDATE titles SET count=161 WHERE id='movie:75961a0440'; UPDATE titles SET override=1 WHERE id='movie:d0e73f5dc1'");
+ assert.equal(visible().length,3);
+ db.exec("UPDATE titles SET override=0,title='Other' WHERE id='movie:d0e73f5dc1'");
+ assert.equal(visible().length,3);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM titles t WHERE '+reviewedVisibleSQL('t.')).get().n,3);
+});
