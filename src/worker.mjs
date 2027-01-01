@@ -5,7 +5,7 @@ import {cinemaCollections} from './cinema.mjs';
 import {editorialRotation,editorialCandidates} from './editorial.mjs';
 import {collapseDisplay,alternateVersions} from './duplicate-display.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
-import {discoverableSQL,suspiciousTitleSQL,enrichableSQL,knownMisidentifiedSQL} from './catalogue-quality.mjs';
+import {discoverableSQL,suspiciousTitleSQL,enrichableSQL,knownMisidentifiedSQL,reviewedNonfilmSQL} from './catalogue-quality.mjs';
 import {reviewedSearchIdsSQL,reviewedWriteGuardSQL} from './catalogue-suppression.mjs';
 import {verifiedSeriesPending} from './verified-series.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,budgetStatus,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
@@ -168,7 +168,7 @@ export async function route(req,env){
    }
 
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
-   if(q){where.push(`id IN (${reviewedSearchIdsSQL()})`,`NOT ${knownMisidentifiedSQL(genre?'t.':'')}`);args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
+   if(q){where.push(`id IN (${reviewedSearchIdsSQL()})`,`NOT ${knownMisidentifiedSQL(genre?'t.':'')}`,`NOT ${reviewedNonfilmSQL(genre?'t.':'')}`);args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY ${q?searchOrder('t.')+',':''}g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${q?searchOrder()+',':''}${sort} DESC,id LIMIT 25 OFFSET ?`;
    const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),...(q?[raw,raw]:[]),page*24).all()).results;return json({items:(await collapseDisplay(db,rows,fields)).slice(0,24).map(listRow),more:rows.length>24},200,true);
  }
@@ -309,7 +309,7 @@ export async function route(req,env){
    if(p==='/api/sync/directors'&&req.method==='POST'&&!admin){
      const b=await body(req),credits=directorCredits(b.directors),mid=number(b.tmdb_id);
      if(!MOVIE.test(b.id||'')||!mid||!/^[a-f0-9]{64}$/.test(b.digest||'')||!credits||b.directors.length>MAX_DIRECTORS||b.directors.length!==credits.length)return json({error:'Invalid director credits'},400);
-     const guard="id=? AND kind='movie' AND status='matched' AND count>0 AND tmdb_id=? AND digest=? AND json_type(meta,'$.directors') IS NULL AND "+reviewedWriteGuardSQL(b.id)+" AND NOT "+knownMisidentifiedSQL();
+     const guard="id=? AND kind='movie' AND status='matched' AND count>0 AND tmdb_id=? AND digest=? AND json_type(meta,'$.directors') IS NULL AND "+reviewedWriteGuardSQL(b.id)+" AND NOT "+knownMisidentifiedSQL()+" AND NOT "+reviewedNonfilmSQL('',true);
      const args=[b.id,mid,b.digest];
      if(!await db.prepare(`SELECT id FROM titles WHERE ${guard}`).bind(...args).first())return json({ok:true,changed:0});
      if(await storageFull(db))return json({error:'Storage safety threshold reached; review D1 size'},507);
@@ -335,7 +335,7 @@ export async function route(req,env){
        const queue=await releasePending(db,now,'id,kind,title,year,digest,checked');
        if(!queue.items.some(r=>r.id===b.id&&r.digest===b.digest&&r.releaseTmdb===mid))return json({ok:true,changed:0});
      }
-     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(priorityMatch?" AND status IN ('pending','review') AND (tmdb_id IS NULL OR tmdb_id=?)":" AND status='pending'")+" AND "+reviewedWriteGuardSQL(b.id)+" AND NOT "+knownMisidentifiedSQL();
+     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(priorityMatch?" AND status IN ('pending','review') AND (tmdb_id IS NULL OR tmdb_id=?)":" AND status='pending'")+" AND "+reviewedWriteGuardSQL(b.id)+" AND NOT "+knownMisidentifiedSQL()+" AND NOT "+reviewedNonfilmSQL('',true);
      const statement=db.prepare(`UPDATE titles SET tmdb_id=?,meta=?,status=?,anime=?,override=?,checked=? WHERE ${guard}`);
      const full=b.status==='matched'?metadata(b.meta):{};const args=[mid||null,JSON.stringify(full),b.status,b.id.startsWith('series:')&&b.status==='matched'&&b.anime?1:0,admin&&b.status==='matched'?1:0,now,b.id];if(!admin)args.push(b.digest);if(priorityMatch)args.push(mid);
      if(!env.MOVIES){const result=await statement.bind(...args).run();return json({ok:true,changed:result.meta.changes});}

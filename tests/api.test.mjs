@@ -505,3 +505,15 @@ test('confirmed mixed film does not surface or receive automated metadata; overr
  assert.equal((await(await call(e,'admin/metadata',m,admin)).json()).changed,1);
  assert.equal((await call(e,'title/'+bad.id)).status,200);
 });
+
+test('reviewed Dragon Ball episode is hidden from film discovery and not enriched; growth restores visibility',async()=>{
+ const e=env(),bad={...row,id:'movie:1e79c4b781',title:'Dragon Ball Super 86',year:null,count:1},good={...row,id:'movie:60d896c9bb',title:'Dragon Ball Super: Broly',year:2018,count:26};
+ await add(e,[bad,good]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=Dragon%20Ball'),[good.id]);
+ assert.deepEqual(await ids('suggest?q=Dragon%20Ball'),[good.id]);
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:bad.digest,status:'matched',tmdb_id:999},token)).json()).changed,0);
+ await add(e,[{...bad,count:2,digest:'7'.repeat(64)}]);
+ assert.ok((await ids('titles?q=Dragon%20Ball')).includes(bad.id));
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:'7'.repeat(64),status:'matched',tmdb_id:999},token)).json()).changed,0);
+});
