@@ -348,6 +348,12 @@ test('verified duplicate alias search preserves both direct details and stops co
  assert.deepEqual((await(await call(e,'suggest?q=ForrestGump')).json()).items.map(r=>r.id),[a.id]);
  const detail=await(await call(e,'title/'+a.id)).json();assert.deepEqual(detail.alternates.map(r=>r.id),[b.id]);
  assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ // A recovered file increases source count without changing its TMDB binding.
+ await add(e,[{...b,count:2,digest:'7'.repeat(64)}]);
+ assert.deepEqual((await(await call(e,'titles?q=ForrestGump')).json()).items.map(r=>r.id),[b.id]);
+ assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates,[]);
+ await add(e,[{...b,count:1,digest:'6'.repeat(64)}]);
+ assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates.map(r=>r.id),[b.id]);
  await add(e,[{...b,year:1995,digest:'8'.repeat(64)}]);assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates,[]);
 });
 test('reviewed search aliases return the live canonical title, including suggestions, and revert on target loss',async()=>{

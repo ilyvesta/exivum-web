@@ -2,6 +2,8 @@
 // with identical provider IDs. Never delete, redirect, or merge source files.
 // Recheck the live rows: a repaired/renamed/withdrawn identity is not hidden.
 import {awardKey} from './awards.mjs';
+import reviewed from './catalogue-suppression.json' with {type:'json'};
+const reviewedMovies=new Map(reviewed.map(r=>['movie:'+r.source,r]));
 const pairs=[
  ['movie:2ae5ef6aa7','movie:548b9b5f01',13],
  ['movie:27ede7aca2','movie:2ecc0681d9',510],
@@ -13,7 +15,14 @@ const pairs=[
  ['series:5e8f45bd5b0a','series:0f0e863fed69',133174]
 ];
 export function equivalent(a,b,mid){
- return a&&b&&a.id!==b.id&&a.kind===b.kind&&a.count>0&&b.count>0&&a.status==='matched'&&b.status==='matched'&&
+ if(a?.kind==='movie'){
+   const rule=reviewedMovies.get(b?.id);
+   // A recovered source may have gained different releases. Never let the
+   // older provider-pair display layer bypass the newer recovery ceiling.
+   if(!rule||a.id!=='movie:'+rule.target||a.title!==rule.target_title||a.year!==rule.target_year||
+      b.title!==rule.title||b.year!==rule.year||a.count<10||b.count>rule.max_source_files)return false;
+ }
+ return a&&b&&!a.override&&!b.override&&a.id!==b.id&&a.kind===b.kind&&a.count>0&&b.count>0&&a.status==='matched'&&b.status==='matched'&&
    a.tmdb_id===mid&&b.tmdb_id===mid&&awardKey(a.title)===awardKey(b.title)&&
    (a.year===b.year||a.kind==='series'&&(a.year==null||b.year==null));
 }
@@ -21,7 +30,7 @@ export async function verifiedPairs(db,rows,fields){
  const ids=new Set(rows.map(r=>r.id)), relevant=pairs.filter(([a,b])=>ids.has(a)||ids.has(b));
  if(!relevant.length)return [];
  const keys=[...new Set(relevant.flatMap(([a,b])=>[a,b]))];
- const live=(await db.prepare(`SELECT ${fields} FROM titles WHERE id IN (${keys.map(()=>'?').join(',')})`).bind(...keys).all()).results;
+ const live=(await db.prepare(`SELECT ${fields},override FROM titles WHERE id IN (${keys.map(()=>'?').join(',')})`).bind(...keys).all()).results;
  const by=new Map(live.map(r=>[r.id,r]));
  return relevant.flatMap(([a,b,mid])=>equivalent(by.get(a),by.get(b),mid)?[[by.get(a),by.get(b)]]:[]);
 }
