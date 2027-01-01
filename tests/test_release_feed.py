@@ -33,4 +33,27 @@ class ReleaseFeedTests(unittest.TestCase):
         self.assertEqual(len(result),feed.MAX_ENTRIES)
         self.assertTrue(any(r.get('animeRank')==301 for r in result))
 
+    def test_reality_exception_and_quality_filters(self):
+        show={'tmdb':249522,'title':'Beast Games','genre_ids':[10764],'popularity':10}
+        row={'tmdb':249522,'sid':'53bd3c6f1ef3','status':'available','season':3,'episode':7,'air_date':'2026-12-31'}
+        data={'shows':[show],'availability':[row]}
+        self.assertEqual(feed.series_candidates(data,date(2027,1,1))[0]['episode'],7)
+        self.assertEqual(feed.series_candidates({**data,'availability':[{**row,'status':'missing'}]},date(2027,1,1)),[])
+        self.assertEqual(feed.series_candidates({**data,'availability':[{**row,'episode':801}]},date(2027,1,1)),[])
+        show['title']='Running Man'
+        self.assertEqual(feed.series_candidates(data,date(2027,1,1)),[])
+
+    def test_confirm_then_select_keeps_recent_lower_popularity_movie(self):
+        entries=[{'id':str(i),'tmdb':i+1,'released':'2026-12-27','trending':False,'popularity':100-i,'weekRank':None} for i in range(90)]
+        entries[-1]['released']='2026-12-31'
+        def provider(path):
+            mid=int(path.split('/')[1])
+            day='2026-12-31' if mid==90 else '2026-01-01'
+            return {'results':[{'release_dates':[{'type':4,'release_date':day}]}]}
+        with patch.object(feed.base,'tmdb',side_effect=provider):
+            chosen=feed.select_entries(feed.confirm_home_dates(entries,date(2027,1,1),True))
+        self.assertEqual(len(chosen),80)
+        self.assertEqual(chosen[0]['id'],'89')
+        self.assertEqual(sum(bool(r['released']) for r in chosen),1)
+
 if __name__=='__main__':unittest.main()

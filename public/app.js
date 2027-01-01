@@ -195,7 +195,7 @@ async function home() {
   const pool=mergeRanked(popularMovies,popularSeries);
   const selected=featuredSelection({weeklyMovies,releases:feed.movies||[],weeklySeries,weeklyAnime,popularMovies,popularSeries,anime:anime.items,editorial});
   const featured=selected.length?selected:mergeRanked(weeklyMovies,feed.movies||[],weeklySeries,weeklyAnime,popularMovies,popularSeries);
-  const episodes=(feed.episodes||[]).slice(0,12), releases=(feed.movies||[]).slice(0,18);
+  const episodes=feed.episodes||[], releases=feed.movies||[];
   // Avoid repeating recent entries again in the lower discovery collections.
   const displayKey=r=>r.status==='matched'&&r.tmdb_id?r.kind+':tmdb:'+r.tmdb_id:r.id;
   const seen=new Set([...episodes,...releases].map(displayKey));
