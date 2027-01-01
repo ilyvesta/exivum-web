@@ -10,6 +10,18 @@ class SyncStabilityTests(unittest.TestCase):
             m.main()
             return requests,enrich,publish
 
+    def test_reviewed_sources_that_gain_files_return_to_import(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        films=Mock()
+        films.find.return_value=[{"_id":"75961a0440","t":"Interstellar","y":2014,"n":161}]
+        db={"films":films}
+        sid="d0e73f5dc1"
+        source={"t":"Interstellar","y":None,"n":7}
+        self.assertEqual(m.reviewed_hidden([db],[(sid,source)]),{sid})
+        self.assertEqual(m.reviewed_hidden([db],[(sid,{**source,"n":27})]),set())
+        self.assertEqual(m.reviewed_hidden([db],[(sid,{**source,"locked":True})]),set())
+
     def test_exhausted_window_skips_source_and_provider(self):
         def api(path):
             if path=='health':return {'movieTitleOnly':True,'budgetStatus':True}
@@ -42,3 +54,4 @@ class SyncStabilityTests(unittest.TestCase):
     def test_tmdb_request_error_is_typed(self):
         with patch.object(m.base,'env',return_value='fake'),patch.object(m.base,'request',side_effect=RuntimeError('Network failure')):
             with self.assertRaises(m.base.TMDBRequestError):m.base.tmdb('configuration')
+

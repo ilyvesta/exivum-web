@@ -12,6 +12,10 @@ test('exact reviewed sources hidden before pagination; target loss, rename and o
  const visible=()=>db.prepare('SELECT id FROM titles WHERE '+reviewedVisibleSQL()+' ORDER BY id').all().map(r=>r.id);
  assert.deepEqual(visible(),['movie:75961a0440','movie:7aeaedcd5c']);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM titles').get().n,3);
+ db.exec("UPDATE titles SET count=27 WHERE id='movie:d0e73f5dc1'");
+ assert.equal(visible().length,3);
+ db.exec("UPDATE titles SET count=7 WHERE id='movie:d0e73f5dc1'");
+ assert.equal(visible().length,2);
  db.exec("UPDATE titles SET count=2 WHERE id='movie:75961a0440'");
  assert.equal(visible().length,3);
  db.exec("UPDATE titles SET count=161 WHERE id='movie:75961a0440'; UPDATE titles SET override=1 WHERE id='movie:d0e73f5dc1'");

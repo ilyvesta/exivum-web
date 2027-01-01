@@ -43,3 +43,7 @@ export function suspiciousTitleSQL(alias=''){
  ].join(' OR ')}))`;
 }
 export const discoverableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND ${reviewedVisibleSQL(alias)}`;
+
+// A source that gained files may be visible for review, but its known malformed
+// title should not consume automated provider enrichment while the canonical target exists.
+export const enrichableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND ${reviewedVisibleSQL(alias,true)}`;

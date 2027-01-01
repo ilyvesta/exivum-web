@@ -1,5 +1,5 @@
 import {MOVIE,SERIES,reserve,settle} from './v2.mjs';
-import {discoverableSQL} from './catalogue-quality.mjs';
+import {discoverableSQL,enrichableSQL} from './catalogue-quality.mjs';
 import {collapseDisplay} from './duplicate-display.mjs';
 export const MAX_AGE=86400;
 const maxEntries=80;
@@ -78,7 +78,7 @@ export async function releasePending(db,now,columns){
   if(!feed?.entries.length)continue;
   const entries=feed.entries, mids=new Map();
   for(const e of entries)mids.set(e.tmdb,(mids.get(e.tmdb)||0)+1);
-  const rows=(await db.prepare(`SELECT ${columns},tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE count>0 AND status IN ('pending','review') AND override=0 AND kind=? AND id IN (${entries.map(()=>'?').join(',')}) AND ${discoverableSQL()}`).bind(s.source,...entries.map(e=>e.id)).all()).results;
+  const rows=(await db.prepare(`SELECT ${columns},tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE count>0 AND status IN ('pending','review') AND override=0 AND kind=? AND id IN (${entries.map(()=>'?').join(',')}) AND ${enrichableSQL()}`).bind(s.source,...entries.map(e=>e.id)).all()).results;
   const by=new Map(rows.map(r=>[r.id,r]));
   const queue=entries.flatMap(e=>{
    const r=by.get(e.id);

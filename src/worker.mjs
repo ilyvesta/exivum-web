@@ -5,8 +5,8 @@ import {cinemaCollections} from './cinema.mjs';
 import {editorialRotation,editorialCandidates} from './editorial.mjs';
 import {collapseDisplay,alternateVersions} from './duplicate-display.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
-import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
-import {reviewedSearchIdsSQL} from './catalogue-suppression.mjs';
+import {discoverableSQL,suspiciousTitleSQL,enrichableSQL} from './catalogue-quality.mjs';
+import {reviewedSearchIdsSQL,reviewedWriteGuardSQL} from './catalogue-suppression.mjs';
 import {verifiedSeriesPending} from './verified-series.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,budgetStatus,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
@@ -267,7 +267,7 @@ export async function route(req,env){
      const b=await body(req),entries=b.entries;
      if(!Array.isArray(entries)||entries.length>25||entries.some(e=>!e||!['movie','series'].includes(e.kind)||typeof e.title!=='string'||!e.title.trim()||e.title.length>240||!Number.isInteger(e.year)||e.year<1870||e.year>2200||!Number.isSafeInteger(e.tmdb)||e.tmdb<=0))return json({error:'Invalid provider candidates'},400);
      if(!entries.length)return json({items:[]});
-     const found=await db.batch(entries.map(e=>db.prepare(`SELECT id,kind,title,year,digest,checked,status,override,tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE kind=? AND year=? AND count>0 AND id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 200) AND ${discoverableSQL()} LIMIT 30`).bind(e.kind,e.year,searchQuery(e.title))));
+     const found=await db.batch(entries.map(e=>db.prepare(`SELECT id,kind,title,year,digest,checked,status,override,tmdb_id FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE kind=? AND year=? AND count>0 AND id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 200) AND ${enrichableSQL()} LIMIT 30`).bind(e.kind,e.year,searchQuery(e.title))));
      const items=entries.flatMap((e,i)=>{
        const candidates=found[i]?.results||[];
        const r=candidates.length<30?matchingAward(e,candidates):null;
@@ -284,21 +284,21 @@ export async function route(req,env){
      const columns='id,kind,title,year,digest,checked';
      // Force the primary-key lookup: otherwise SQLite may scan the entire pending-status index for a 60-ID seed batch.
      // No schema changes; sqlite_autoindex_titles_1 is the existing TEXT PRIMARY KEY index.
-     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
+     if(ids.length)return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${enrichableSQL()} AND id IN (${ids.map(()=>'?').join(',')}) ORDER BY hits DESC,id LIMIT 60`).bind(...ids).all()).results});
      if(!admin&&order==='release')return json(await releasePending(db,now,columns));
      if(!admin&&order==='verified-series')return json(await verifiedSeriesPending(db,columns));
-     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${discoverableSQL()} AND id IN (SELECT id FROM titles INDEXED BY popular ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
-     return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ${admin?'':'AND '+discoverableSQL()} ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
+     if(!admin&&order==='popular')return json({items:(await db.prepare(`SELECT ${columns} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE status='pending' AND override=0 AND ${enrichableSQL()} AND id IN (SELECT id FROM titles INDEXED BY popular ORDER BY hits DESC,id LIMIT 2000) ORDER BY hits DESC,id LIMIT 25`).all()).results});
+     return json({items:(await db.prepare(`SELECT ${columns} FROM titles WHERE status=? AND override=0 ${admin?'':'AND '+enrichableSQL()} ORDER BY ${admin?'checked,id':'added DESC,id'} LIMIT 25`).bind(status).all()).results});
    }
    if(p==='/api/sync/directors/pending'&&req.method==='GET'&&!admin){
      // Existing matched titles only, most prominent first. Empty verified arrays
      // are complete too; no repeat fetches for films without director credits.
-     return json({items:(await db.prepare(`SELECT id,kind,title,year,digest,tmdb_id FROM titles INDEXED BY review WHERE status='matched' AND kind='movie' AND count>0 AND tmdb_id>0 AND json_type(meta,'$.directors') IS NULL AND ${discoverableSQL()} ORDER BY COALESCE(json_extract(meta,'$.votes'),0) DESC,checked,id LIMIT 20`).all()).results});
+     return json({items:(await db.prepare(`SELECT id,kind,title,year,digest,tmdb_id FROM titles INDEXED BY review WHERE status='matched' AND kind='movie' AND count>0 AND tmdb_id>0 AND json_type(meta,'$.directors') IS NULL AND ${enrichableSQL()} ORDER BY COALESCE(json_extract(meta,'$.votes'),0) DESC,checked,id LIMIT 20`).all()).results});
    }
    if(p==='/api/sync/directors'&&req.method==='POST'&&!admin){
      const b=await body(req),credits=directorCredits(b.directors),mid=number(b.tmdb_id);
      if(!MOVIE.test(b.id||'')||!mid||!/^[a-f0-9]{64}$/.test(b.digest||'')||!credits||b.directors.length>MAX_DIRECTORS||b.directors.length!==credits.length)return json({error:'Invalid director credits'},400);
-     const guard="id=? AND kind='movie' AND status='matched' AND count>0 AND tmdb_id=? AND digest=? AND json_type(meta,'$.directors') IS NULL";
+     const guard="id=? AND kind='movie' AND status='matched' AND count>0 AND tmdb_id=? AND digest=? AND json_type(meta,'$.directors') IS NULL AND "+reviewedWriteGuardSQL(b.id);
      const args=[b.id,mid,b.digest];
      if(!await db.prepare(`SELECT id FROM titles WHERE ${guard}`).bind(...args).first())return json({ok:true,changed:0});
      if(await storageFull(db))return json({error:'Storage safety threshold reached; review D1 size'},507);
@@ -324,7 +324,7 @@ export async function route(req,env){
        const queue=await releasePending(db,now,'id,kind,title,year,digest,checked');
        if(!queue.items.some(r=>r.id===b.id&&r.digest===b.digest&&r.releaseTmdb===mid))return json({ok:true,changed:0});
      }
-     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(priorityMatch?" AND status IN ('pending','review') AND (tmdb_id IS NULL OR tmdb_id=?)":" AND status='pending'");
+     const guard=admin?'id=?':'id=? AND override=0 AND digest=?'+(priorityMatch?" AND status IN ('pending','review') AND (tmdb_id IS NULL OR tmdb_id=?)":" AND status='pending'")+" AND "+reviewedWriteGuardSQL(b.id);
      const statement=db.prepare(`UPDATE titles SET tmdb_id=?,meta=?,status=?,anime=?,override=?,checked=? WHERE ${guard}`);
      const full=b.status==='matched'?metadata(b.meta):{};const args=[mid||null,JSON.stringify(full),b.status,b.id.startsWith('series:')&&b.status==='matched'&&b.anime?1:0,admin&&b.status==='matched'?1:0,now,b.id];if(!admin)args.push(b.digest);if(priorityMatch)args.push(mid);
      if(!env.MOVIES){const result=await statement.bind(...args).run();return json({ok:true,changed:result.meta.changes});}

@@ -341,7 +341,9 @@ test('weekly rank is explicit, verified and not inferred from daily popularity',
 });
 test('verified duplicate alias search preserves both direct details and stops collapsing when identity changes',async()=>{
  const e=env(),a={...row,id:'movie:2ae5ef6aa7',title:'Forrest Gump',year:1994,count:57},b={...row,id:'movie:548b9b5f01',title:'ForrestGump',year:1994,count:1};
- await add(e,[a,b]);for(const r of [a,b])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:13,meta:{poster:'/poster.jpg'}},token);
+ await add(e,[a,b]);await call(e,'sync/metadata',{id:a.id,digest:a.digest,status:'matched',tmdb_id:13,meta:{poster:'/poster.jpg'}},token);
+ // Simulate an existing duplicate enriched before the reviewed exclusion shipped.
+ e.DB.sql.prepare("UPDATE titles SET tmdb_id=13,status='matched',meta=? WHERE id=?").run(JSON.stringify({poster:'/poster.jpg'}),b.id);
  const found=await(await call(e,'titles?q=ForrestGump')).json();assert.deepEqual(found.items.map(r=>r.id),[a.id]);
  assert.deepEqual((await(await call(e,'suggest?q=ForrestGump')).json()).items.map(r=>r.id),[a.id]);
  const detail=await(await call(e,'title/'+a.id)).json();assert.deepEqual(detail.alternates.map(r=>r.id),[b.id]);
@@ -455,4 +457,19 @@ test('exact verified title outranks recent and popular variants in search and su
  }
  const exact=await(await call(e,'titles?q=The%20Dark%20Knight%20Official%20Trailer')).json();
  assert.equal(exact.items[0].id,d.id);
+});
+
+test('reviewed sequel alias returns the right production and reappears if its files grow',async()=>{
+ const e=env(),a={...row,id:'movie:74f1529dcb',title:'The Matrix Reloaded',year:2003,count:64},b={...row,id:'movie:6976340fed',title:'The Matrix 2 Reloaded',year:2003,count:5},c={...row,id:'movie:de63e14dea',title:'The Matrix Revolutions',year:2003,count:58};
+ await add(e,[a,b,c]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=The%20Matrix%202%20Reloaded'),[a.id]);
+ assert.deepEqual(await ids('suggest?q=The%20Matrix%202%20Reloaded'),[a.id]);
+ assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ const pending=async()=> (await(await call(e,'sync/pending?id='+b.id,undefined,token)).json()).items.map(r=>r.id);
+ assert.deepEqual(await pending(),[]);
+ await add(e,[{...b,count:6,digest:'8'.repeat(64)}]);
+ assert.deepEqual(await ids('titles?q=The%20Matrix%202%20Reloaded'),[b.id]);
+ assert.deepEqual(await pending(),[]);
+ assert.equal((await(await call(e,"sync/metadata",{id:b.id,digest:"8".repeat(64),status:"matched",tmdb_id:123,meta:{poster:"/poster.jpg"}},token)).json()).changed,0);
 });
