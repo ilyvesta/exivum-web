@@ -101,7 +101,7 @@ def reviewed_hidden(parts,pairs):
     # Do not count a withheld title as deleted, or alter the keyset cursor.
     from pathlib import Path
     rules={r['source']:r for r in json.loads((Path(__file__).resolve().parents[1]/'src/catalogue-suppression.json').read_text())}
-    candidates={k:rules[k] for k,d in pairs if k in rules and d.get('t')==rules[k]['title'] and d.get('y')==rules[k]['year'] and not d.get('locked')}
+    candidates={k:rules[k] for k,d in pairs if k in rules and d.get('t')==rules[k]['title'] and d.get('y')==rules[k]['year'] and not d.get('locked') and ('max_source_files' not in rules[k] or base.integer(d.get('n'))<=rules[k]['max_source_files'])}
     if not candidates:return set()
     targets={}
     for db in parts:

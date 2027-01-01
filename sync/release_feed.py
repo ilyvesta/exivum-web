@@ -16,6 +16,7 @@ MAX_ENTRIES=80
 EXCLUDED={'runningman','doraemon','kamenrider','goodmythicalmorning','menonamission','howdoyouplay','kbsdramaspecial','jeopardy','criticalrole','wwemainevent','deslimstemens terwereld'.replace(' ',''),'werweissdennsowas','alfondohaysitio','amadrasta','aiboutokyodetectiveduo','chibimarukochan','sokostuttgart'}
 EXCEPTIONS={'thegrahamnortonshow','grahamnortonshow','saturdaynightlive'}
 UNSCRIPTED={10763,10764,10766,10767}
+VERIFIED_REALITY={249522}
 
 def parsed_day(value):
     try:return date.fromisoformat(value)
@@ -65,7 +66,9 @@ def series_candidates(data,today):
         active=[r for r in items if r.get('sid') and r.get('status')=='available']
         if not active:continue
         if not pinned:
-            if title in EXCLUDED or set(show.get('genre_ids') or [])&UNSCRIPTED and title not in EXCEPTIONS:continue
+            genres=set(show.get('genre_ids') or [])
+            reality=10764 in genres and not genres&{10766,10767} and (show.get('tmdb') in VERIFIED_REALITY or trending(show))
+            if title in EXCLUDED or genres&UNSCRIPTED and title not in EXCEPTIONS and not reality:continue
             if max((r.get('episode',0) for r in items),default=0)>200 or len({r.get('air_date') for r in items})>6 and len(items)>8:continue
             if max((r.get('season',0) for r in items),default=0)>15 and not trending(show):continue
         if len({r['sid'] for r in active})!=1:continue
@@ -75,7 +78,7 @@ def series_candidates(data,today):
         if r:out.append(r)
     return out
 
-def verified_entries(parts,kind,candidates):
+def verified_entries(parts,kind,candidates,*,defer_selection=False):
     # Conflicting provider bindings and same local ID with different titles/years
     # are held. Limit to the existing snapshot pool (180 films/160 shows).
     by_id=defaultdict(list)
@@ -95,8 +98,12 @@ def verified_entries(parts,kind,candidates):
         if len({(r['title'],r['year']) for r in rows})!=1:continue
         r=rows[0]
         out.append({**by_id[ident][0],'title':r['title'],'year':r['year']})
-    # Reserve capacity for real dated releases before filling with currently popular titles.
-    out.sort(key=lambda r:(r['released'] is None,not r['trending'],-r['popularity'],r['id']))
+    return out if defer_selection else select_entries(out)
+
+def select_entries(out):
+    # Confirm dates before spending snapshot capacity. Within real releases,
+    # keep the newest dates first; trending and popularity break ties.
+    out=sorted(out,key=lambda r:(r['released'] is None,-(parsed_day(r['released']).toordinal() if r['released'] else 0),not r['trending'],-r['popularity'],r['id']))
     weekly=sorted((r for r in out if r.get('weekRank')),key=lambda r:(r['weekRank'],r['id']))
     chosen=out[:MAX_ENTRIES-len(weekly)]
     seen={r['id'] for r in chosen}
@@ -166,8 +173,8 @@ def refresh(kind,enabled=False,anime_enabled=False,rank_max=100):
         if not fresh(data,now):
             print(kind,'snapshot missing/stale; previous feed expires automatically',flush=True);return
         candidates=(movie_candidates if kind=='movie' else series_candidates)(data,today)
-        entries=verified_entries(parts,kind,candidates)
-        if kind=='movie':entries=confirm_home_dates(entries,today,enabled)
+        entries=verified_entries(parts,kind,candidates,defer_selection=kind=='movie')
+        if kind=='movie':entries=select_entries(confirm_home_dates(entries,today,enabled))
         elif enabled and anime_enabled:entries=weekly_anime(parts,entries,rank_max)
         result=base.api('sync/releases',{'source':kind,'fetched':int(data['fetched_at']),'entries':entries})
         print(kind,'candidate identities',len(candidates),'verified entries',len(entries),'dated releases',sum(r['released'] is not None for r in entries),'website snapshot changed',result.get('changed'),flush=True)

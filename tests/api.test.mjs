@@ -202,7 +202,7 @@ test('metadata shortlist, release shortlist and title search use primary-key loo
 
 test('new source-confirmed labels stay out of unresolved film discovery but retain search and legitimate titles',async()=>{
  const e=v2env();
- const flagged=['MoviezzClub Jack Reacher Never Go Back','ML Anugraheethan Antony','TM LMO Deep Impact','Cinematic world Notebook','Mc Media Bachelor Party','Horror Box Cabin Fever','Rarefilms The Wind Will Carry Us','PM Linkz Annabelle','TamilDubbed Toy Story 2','Dvdd World Seventh Son','Moviez Time 211','SF Links The Guardians','cinemaathattakam chanel Rigodon','a2z moviez Danny','Movies Trigger Interstellar','Mallu Rockers Decoys','bb movie Outside the Wire','Sinhala Movies Pitasakwala','CinemaBucket Nenjam Marappathillai','PM Mallu Love Action Drama','ACF movies Anjani Putra','Avengers Infinity War 2018-Bluray-RiPFLIX','Alpha 2018[BDRip MultiAudio x'];
+ const flagged=['MoviezzClub Jack Reacher Never Go Back','ML Anugraheethan Antony','TM LMO Deep Impact','Cinematic world Notebook','Mc Media Bachelor Party','Horror Box Cabin Fever','Rarefilms The Wind Will Carry Us','PM Linkz Annabelle','TamilDubbed Toy Story 2','Dvdd World Seventh Son','Moviez Time 211','SF Links The Guardians','cinemaathattakam chanel Rigodon','a2z moviez Danny','Movies Trigger Interstellar','Mallu Rockers Decoys','bb movie Outside the Wire','Sinhala Movies Pitasakwala','CinemaBucket Nenjam Marappathillai','PM Mallu Love Action Drama','ACF movies Anjani Putra','Avengers Infinity War 2018-Bluray-RiPFLIX','Alpha 2018[BDRip MultiAudio x','www 1TamilMV art The Fate of the Furious','www TamilBlasters me Kala','© Sky High'];
  const valid=['Tamil Padam','Hindi Medium','Horror Box','12 Angry Men','The Wind Will Carry Us','Notebook','Cinematic World'];
  const entries=[...flagged,...valid].map((title,i)=>({...row,title,id:'movie:'+String(i+1).padStart(10,'0'),hits:100-i}));
  assert.equal((await call(e,'sync/v2',{source:'movie',rows:entries,movies:[],before:'',after:entries.at(-1).id.split(':')[1],titleOnly:true},token)).status,200);
@@ -341,11 +341,30 @@ test('weekly rank is explicit, verified and not inferred from daily popularity',
 });
 test('verified duplicate alias search preserves both direct details and stops collapsing when identity changes',async()=>{
  const e=env(),a={...row,id:'movie:2ae5ef6aa7',title:'Forrest Gump',year:1994,count:57},b={...row,id:'movie:548b9b5f01',title:'ForrestGump',year:1994,count:1};
- await add(e,[a,b]);for(const r of [a,b])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:13,meta:{poster:'/poster.jpg'}},token);
+ await add(e,[a,b]);await call(e,'sync/metadata',{id:a.id,digest:a.digest,status:'matched',tmdb_id:13,meta:{poster:'/poster.jpg'}},token);
+ // Simulate an existing duplicate enriched before the reviewed exclusion shipped.
+ e.DB.sql.prepare("UPDATE titles SET tmdb_id=13,status='matched',meta=? WHERE id=?").run(JSON.stringify({poster:'/poster.jpg'}),b.id);
  const found=await(await call(e,'titles?q=ForrestGump')).json();assert.deepEqual(found.items.map(r=>r.id),[a.id]);
+ assert.deepEqual((await(await call(e,'suggest?q=ForrestGump')).json()).items.map(r=>r.id),[a.id]);
  const detail=await(await call(e,'title/'+a.id)).json();assert.deepEqual(detail.alternates.map(r=>r.id),[b.id]);
  assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ // A recovered file increases source count without changing its TMDB binding.
+ await add(e,[{...b,count:2,digest:'7'.repeat(64)}]);
+ assert.deepEqual((await(await call(e,'titles?q=ForrestGump')).json()).items.map(r=>r.id),[b.id]);
+ assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates,[]);
+ await add(e,[{...b,count:1,digest:'6'.repeat(64)}]);
+ assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates.map(r=>r.id),[b.id]);
  await add(e,[{...b,year:1995,digest:'8'.repeat(64)}]);assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates,[]);
+});
+test('reviewed search aliases return the live canonical title, including suggestions, and revert on target loss',async()=>{
+ const e=env(),a={...row,id:'movie:efc40f080c',title:'Avengers Infinity War',year:2018,count:100},b={...row,id:'movie:056fb8cfbf',title:'AvengersInfinityWar2018720pBrRip2CHx265PSA',year:null,count:1};
+ await add(e,[a,b]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=AvengersInfinityWar2018720pBrRip2CHx265PSA'),[a.id]);
+ assert.deepEqual(await ids('suggest?q=AvengersInfinityWar2018720pBrRip2CHx265PSA'),[a.id]);
+ assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ await add(e,[{...a,count:9,digest:'9'.repeat(64)}]);
+ assert.deepEqual(await ids('titles?q=AvengersInfinityWar2018720pBrRip2CHx265PSA'),[b.id]);
 });
 test('festival pages resolve exact title and release year; tied awards remain distinct',async()=>{
  const e=env(),r={...row,title:'Spirited Away',year:2001};await add(e,[r]);
@@ -444,4 +463,57 @@ test('exact verified title outranks recent and popular variants in search and su
  }
  const exact=await(await call(e,'titles?q=The%20Dark%20Knight%20Official%20Trailer')).json();
  assert.equal(exact.items[0].id,d.id);
+});
+
+test('reviewed sequel alias returns the right production and reappears if its files grow',async()=>{
+ const e=env(),a={...row,id:'movie:74f1529dcb',title:'The Matrix Reloaded',year:2003,count:64},b={...row,id:'movie:6976340fed',title:'The Matrix 2 Reloaded',year:2003,count:5},c={...row,id:'movie:de63e14dea',title:'The Matrix Revolutions',year:2003,count:58};
+ await add(e,[a,b,c]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=The%20Matrix%202%20Reloaded'),[a.id]);
+ assert.deepEqual(await ids('suggest?q=The%20Matrix%202%20Reloaded'),[a.id]);
+ assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ const pending=async()=> (await(await call(e,'sync/pending?id='+b.id,undefined,token)).json()).items.map(r=>r.id);
+ assert.deepEqual(await pending(),[]);
+ await add(e,[{...b,count:6,digest:'8'.repeat(64)}]);
+ assert.deepEqual(await ids('titles?q=The%20Matrix%202%20Reloaded'),[b.id]);
+ assert.deepEqual(await pending(),[]);
+ assert.equal((await(await call(e,"sync/metadata",{id:b.id,digest:"8".repeat(64),status:"matched",tmdb_id:123,meta:{poster:"/poster.jpg"}},token)).json()).changed,0);
+});
+
+test('punctuation-insensitive exact title precedes popular title extensions',async()=>{
+ const e=env(),a={...row,title:'Spider-Man: Homecoming',year:2017,count:12,hits:1},
+ b={...row,id:'movie:bbbbbbbbbb',title:'Spider Man Homecoming Documentary',year:2026,count:100,hits:9999},
+ c={...row,id:'movie:cccccccccc',title:'Spider Man Homecoming',year:null,count:1,hits:9999};
+ await add(e,[a,b,c]);
+ await call(e,'sync/metadata',{id:a.id,digest:a.digest,status:'matched',tmdb_id:315635,meta:{poster:'/poster.jpg'}},token);
+ for(const query of ['titles?q=Spider%20Man%20Homecoming','suggest?q=Spider%20Man%20Homecoming','titles?q=Spider-Man%3A%20Homecoming']){
+  const data=await(await call(e,query)).json();assert.equal(data.items[0].id,a.id,query);
+ }
+});
+
+test('confirmed mixed film does not surface or receive automated metadata; override is explicit',async()=>{
+ const e=env(),bad={...row,id:'movie:0f5fcacb2d',title:'Mj',year:2013},legit={...row,id:'movie:00000000ab',title:'Mj',year:2014};
+ await add(e,[bad,legit]);
+ // Simulate historic bad enrichment rather than trying to create it through the guarded endpoint.
+ e.DB.sql.prepare("UPDATE titles SET status='matched',tmdb_id=346169 WHERE id=?").run(bad.id);
+ assert.equal((await call(e,'title/'+bad.id)).status,404);
+ assert.deepEqual((await(await call(e,'titles?q=Mj')).json()).items.map(r=>r.id),[legit.id]);
+ assert.deepEqual((await(await call(e,'titles')).json()).items.map(r=>r.id),[legit.id]);
+ e.DB.sql.prepare("UPDATE titles SET status='pending',tmdb_id=NULL WHERE id=?").run(bad.id);
+ const m={id:bad.id,digest:bad.digest,status:'matched',tmdb_id:346169};
+ assert.equal((await(await call(e,'sync/metadata',m,token)).json()).changed,0);
+ assert.equal((await(await call(e,'admin/metadata',m,admin)).json()).changed,1);
+ assert.equal((await call(e,'title/'+bad.id)).status,200);
+});
+
+test('reviewed Dragon Ball episode is hidden from film discovery and not enriched; growth restores visibility',async()=>{
+ const e=env(),bad={...row,id:'movie:1e79c4b781',title:'Dragon Ball Super 86',year:null,count:1},good={...row,id:'movie:60d896c9bb',title:'Dragon Ball Super: Broly',year:2018,count:26};
+ await add(e,[bad,good]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=Dragon%20Ball'),[good.id]);
+ assert.deepEqual(await ids('suggest?q=Dragon%20Ball'),[good.id]);
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:bad.digest,status:'matched',tmdb_id:999},token)).json()).changed,0);
+ await add(e,[{...bad,count:2,digest:'7'.repeat(64)}]);
+ assert.ok((await ids('titles?q=Dragon%20Ball')).includes(bad.id));
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:'7'.repeat(64),status:'matched',tmdb_id:999},token)).json()).changed,0);
 });

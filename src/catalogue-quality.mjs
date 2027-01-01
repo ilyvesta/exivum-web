@@ -1,4 +1,11 @@
 import {reviewedVisibleSQL} from './catalogue-suppression.mjs';
+import nonfilm from './catalogue-nonfilm.json' with {type:'json'};
+const sqlQuote=s=>"'"+String(s).replaceAll("'","''")+"'";
+const nonfilmCases=nonfilm.map(r=>"WHEN "+sqlQuote('movie:'+r.source)+" THEN "+sqlQuote(JSON.stringify([r.title,r.year,r.max_source_files]))).join(' ');
+export function reviewedNonfilmSQL(alias='',ignoreGrowth=false){
+ if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
+ return `(${alias}override=0 AND EXISTS (SELECT 1 FROM (SELECT ${alias}title AS src_title,${alias}year AS src_year,${alias}count AS src_count,CASE ${alias}id ${nonfilmCases} ELSE NULL END rule) a WHERE a.src_title=json_extract(a.rule,'$[0]') AND a.src_year IS json_extract(a.rule,'$[1]')${ignoreGrowth?'':" AND a.src_count<=json_extract(a.rule,'$[2]')"}))`;
+}
 // Read-only discovery guard. These are review indicators, never proof of a
 // duplicate or authority to edit/delete a catalogue record. Search and direct
 // links remain intact. Explicit administrator overrides may bypass the guard.
@@ -18,13 +25,22 @@ const observedMoviePrefixes=[
  'horror box ', 'rarefilms ', 'pm linkz ', 'tamildubbed ', 'dvdd world ',
  'moviez time ', 'sf links ', 'cinemaathattakam chanel ', 'a2z moviez ',
  'movies trigger ', 'mallu rockers ', 'bb movie ', 'sinhala movies ',
- 'cinemabucket ', 'pm mallu ', 'acf movies '
+ 'cinemabucket ', 'pm mallu ', 'acf movies ',
+ 'hn ', 'mc paradiso ', 'www tamilmv ', 'www 1tamilmv ', 'www tamilblasters ', 'www tamilrockers ', 'www 4movierulz ', '© '
 ];
+// Confirmed mixed uploader identity, not a valid film. Hold only the exact
+// observed identity; a corrected title/year or explicit override restores it.
+export function knownMisidentifiedSQL(alias=''){
+ if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
+ return `(${alias}override=0 AND ${alias}id='movie:0f5fcacb2d' AND ${alias}title='Mj' AND ${alias}year=2013)`;
+}
 export function suspiciousTitleSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  const title=`lower(trim(${alias}title))`,year=`${alias}year`;
  const like=s=>`${title} LIKE '${s}%'`;
  return `(${alias}override=0 AND (${[
+   knownMisidentifiedSQL(alias),
+   reviewedNonfilmSQL(alias),
    ...prefixes.map(like),
    `(${alias}kind='movie' AND ${alias}status IN ('pending','review') AND (${[
      ...observedMoviePrefixes.map(like),
@@ -43,3 +59,7 @@ export function suspiciousTitleSQL(alias=''){
  ].join(' OR ')}))`;
 }
 export const discoverableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND ${reviewedVisibleSQL(alias)}`;
+
+// A source that gained files may be visible for review, but its known malformed
+// title should not consume automated provider enrichment while the canonical target exists.
+export const enrichableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND ${reviewedVisibleSQL(alias,true)} AND NOT ${reviewedNonfilmSQL(alias,true)}`;
