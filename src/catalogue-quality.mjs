@@ -18,7 +18,8 @@ const observedMoviePrefixes=[
  'horror box ', 'rarefilms ', 'pm linkz ', 'tamildubbed ', 'dvdd world ',
  'moviez time ', 'sf links ', 'cinemaathattakam chanel ', 'a2z moviez ',
  'movies trigger ', 'mallu rockers ', 'bb movie ', 'sinhala movies ',
- 'cinemabucket ', 'pm mallu ', 'acf movies '
+ 'cinemabucket ', 'pm mallu ', 'acf movies ',
+ 'www 1tamilmv ', 'www tamilblasters ', 'www tamilrockers ', 'www 4movierulz ', '© '
 ];
 export function suspiciousTitleSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');

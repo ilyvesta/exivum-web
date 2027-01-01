@@ -36,10 +36,21 @@ const storageFull=async db=>{const r=await db.prepare('SELECT 1').all();return N
 const fields='id,kind,title,year,count,added,anime,meta,tmdb_id,status';
 // Exact title beats recency and hit count. Within the same title, a verified
 // provider binding beats unresolved years; related/technical rows remain searchable.
+// The FTS tokenizer treats punctuation as word boundaries. Rank the same
+// spelling equally when a user types spaces rather than colons/hyphens.
+function searchSpellingSQL(value){
+ let v=`lower(${value})`;
+ for(const char of ['-',':','.', '_','/','(',')','[',']','–','—','’',"'","|"]){
+   const quoted="'"+char.replaceAll("'","''")+"'";
+   v=`replace(${v},${quoted},' ')`;
+ }
+ for(let i=0;i<3;i++)v=`replace(${v},'  ',' ')`;
+ return `trim(${v})`;
+}
 function searchOrder(alias=''){
- const title=`lower(trim(ltrim(${alias}title,' |')))`;
+ const title=searchSpellingSQL(alias+'title'), query=searchSpellingSQL('?');
  const suspect=`(${suspiciousTitleSQL(alias)} OR (${alias}status<>'matched' AND (instr(' '||${title}||' ',' trailer ')>0 OR (${alias}year IS NULL AND ${title} GLOB '* part[0-9]*'))))`;
- return `CASE WHEN ${title}=lower(?) THEN 0 WHEN ${suspect} THEN 3 WHEN instr(${title},lower(?))=1 THEN 1 ELSE 2 END,CASE WHEN ${alias}status='matched' AND ${alias}tmdb_id>0 THEN 0 WHEN ${alias}year IS NOT NULL THEN 1 ELSE 2 END,${alias}count DESC`;
+ return `CASE WHEN ${title}=${query} THEN 0 WHEN ${suspect} THEN 3 WHEN instr(${title},${query})=1 THEN 1 ELSE 2 END,CASE WHEN ${alias}status='matched' AND ${alias}tmdb_id>0 THEN 0 WHEN ${alias}year IS NOT NULL THEN 1 ELSE 2 END,${alias}count DESC`;
 }
 
 const upsert=`INSERT INTO titles(id,kind,title,year,count,hits,added,details,digest,updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,count=excluded.count,hits=excluded.hits,added=excluded.added,details=excluded.details,digest=excluded.digest,updated=excluded.updated, status=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN 'pending' ELSE titles.status END, meta=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN '{}' ELSE titles.meta END, tmdb_id=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN NULL ELSE titles.tmdb_id END, anime=CASE WHEN titles.override=0 AND (ltrim(titles.title,' |')<>ltrim(excluded.title,' |') OR titles.year IS NOT excluded.year) THEN 0 ELSE titles.anime END WHERE titles.digest<>excluded.digest`;

@@ -202,7 +202,7 @@ test('metadata shortlist, release shortlist and title search use primary-key loo
 
 test('new source-confirmed labels stay out of unresolved film discovery but retain search and legitimate titles',async()=>{
  const e=v2env();
- const flagged=['MoviezzClub Jack Reacher Never Go Back','ML Anugraheethan Antony','TM LMO Deep Impact','Cinematic world Notebook','Mc Media Bachelor Party','Horror Box Cabin Fever','Rarefilms The Wind Will Carry Us','PM Linkz Annabelle','TamilDubbed Toy Story 2','Dvdd World Seventh Son','Moviez Time 211','SF Links The Guardians','cinemaathattakam chanel Rigodon','a2z moviez Danny','Movies Trigger Interstellar','Mallu Rockers Decoys','bb movie Outside the Wire','Sinhala Movies Pitasakwala','CinemaBucket Nenjam Marappathillai','PM Mallu Love Action Drama','ACF movies Anjani Putra','Avengers Infinity War 2018-Bluray-RiPFLIX','Alpha 2018[BDRip MultiAudio x'];
+ const flagged=['MoviezzClub Jack Reacher Never Go Back','ML Anugraheethan Antony','TM LMO Deep Impact','Cinematic world Notebook','Mc Media Bachelor Party','Horror Box Cabin Fever','Rarefilms The Wind Will Carry Us','PM Linkz Annabelle','TamilDubbed Toy Story 2','Dvdd World Seventh Son','Moviez Time 211','SF Links The Guardians','cinemaathattakam chanel Rigodon','a2z moviez Danny','Movies Trigger Interstellar','Mallu Rockers Decoys','bb movie Outside the Wire','Sinhala Movies Pitasakwala','CinemaBucket Nenjam Marappathillai','PM Mallu Love Action Drama','ACF movies Anjani Putra','Avengers Infinity War 2018-Bluray-RiPFLIX','Alpha 2018[BDRip MultiAudio x','www 1TamilMV art The Fate of the Furious','www TamilBlasters me Kala','© Sky High'];
  const valid=['Tamil Padam','Hindi Medium','Horror Box','12 Angry Men','The Wind Will Carry Us','Notebook','Cinematic World'];
  const entries=[...flagged,...valid].map((title,i)=>({...row,title,id:'movie:'+String(i+1).padStart(10,'0'),hits:100-i}));
  assert.equal((await call(e,'sync/v2',{source:'movie',rows:entries,movies:[],before:'',after:entries.at(-1).id.split(':')[1],titleOnly:true},token)).status,200);
@@ -472,4 +472,15 @@ test('reviewed sequel alias returns the right production and reappears if its fi
  assert.deepEqual(await ids('titles?q=The%20Matrix%202%20Reloaded'),[b.id]);
  assert.deepEqual(await pending(),[]);
  assert.equal((await(await call(e,"sync/metadata",{id:b.id,digest:"8".repeat(64),status:"matched",tmdb_id:123,meta:{poster:"/poster.jpg"}},token)).json()).changed,0);
+});
+
+test('punctuation-insensitive exact title precedes popular title extensions',async()=>{
+ const e=env(),a={...row,title:'Spider-Man: Homecoming',year:2017,count:12,hits:1},
+ b={...row,id:'movie:bbbbbbbbbb',title:'Spider Man Homecoming Documentary',year:2026,count:100,hits:9999},
+ c={...row,id:'movie:cccccccccc',title:'Spider Man Homecoming',year:null,count:1,hits:9999};
+ await add(e,[a,b,c]);
+ await call(e,'sync/metadata',{id:a.id,digest:a.digest,status:'matched',tmdb_id:315635,meta:{poster:'/poster.jpg'}},token);
+ for(const query of ['titles?q=Spider%20Man%20Homecoming','suggest?q=Spider%20Man%20Homecoming','titles?q=Spider-Man%3A%20Homecoming']){
+  const data=await(await call(e,query)).json();assert.equal(data.items[0].id,a.id,query);
+ }
 });

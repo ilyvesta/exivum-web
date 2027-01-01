@@ -24,3 +24,20 @@ test('exact reviewed sources hidden before pagination; target loss, rename and o
  assert.equal(visible().length,3);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM titles t WHERE '+reviewedVisibleSQL('t.')).get().n,3);
 });
+
+test('all reviewed rules have a fixed growth ceiling and metadata remains held',async()=>{
+ const {default:rules}=await import('../src/catalogue-suppression.json',{with:{type:'json'}});
+ const {reviewedWriteGuardSQL}=await import('../src/catalogue-suppression.mjs');
+ for(const r of rules)assert.ok(Number.isInteger(r.max_source_files)&&r.max_source_files>0,r.source);
+ const r=rules.find(r=>r.title==='HW Doctor Strange');
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE titles(id TEXT PRIMARY KEY,title TEXT,year INTEGER,count INTEGER,override INTEGER DEFAULT 0)');
+ const add=db.prepare('INSERT INTO titles(id,title,year,count) VALUES(?,?,?,?)');
+ add.run('movie:'+r.source,r.title,r.year,r.max_source_files);
+ add.run('movie:'+r.target,r.target_title,r.target_year,100);
+ const visible=()=>db.prepare('SELECT id FROM titles WHERE '+reviewedVisibleSQL()).all().map(x=>x.id);
+ assert.deepEqual(visible(),['movie:'+r.target]);
+ db.prepare('UPDATE titles SET count=count+1 WHERE id=?').run('movie:'+r.source);
+ assert.ok(visible().includes('movie:'+r.source));
+ assert.equal(db.prepare('SELECT '+reviewedWriteGuardSQL('movie:'+r.source)+' AS allowed FROM titles WHERE id=?').get('movie:'+r.source).allowed,0);
+});
