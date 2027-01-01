@@ -19,7 +19,7 @@ const observedMoviePrefixes=[
  'moviez time ', 'sf links ', 'cinemaathattakam chanel ', 'a2z moviez ',
  'movies trigger ', 'mallu rockers ', 'bb movie ', 'sinhala movies ',
  'cinemabucket ', 'pm mallu ', 'acf movies ',
- 'www 1tamilmv ', 'www tamilblasters ', 'www tamilrockers ', 'www 4movierulz ', '© '
+ 'hn ', 'mc paradiso ', 'www tamilmv ', 'www 1tamilmv ', 'www tamilblasters ', 'www tamilrockers ', 'www 4movierulz ', '© '
 ];
 // Confirmed mixed uploader identity, not a valid film. Hold only the exact
 // observed identity; a corrected title/year or explicit override restores it.
