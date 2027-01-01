@@ -21,11 +21,18 @@ const observedMoviePrefixes=[
  'cinemabucket ', 'pm mallu ', 'acf movies ',
  'www 1tamilmv ', 'www tamilblasters ', 'www tamilrockers ', 'www 4movierulz ', '© '
 ];
+// Confirmed mixed uploader identity, not a valid film. Hold only the exact
+// observed identity; a corrected title/year or explicit override restores it.
+export function knownMisidentifiedSQL(alias=''){
+ if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
+ return `(${alias}override=0 AND ${alias}id='movie:0f5fcacb2d' AND ${alias}title='Mj' AND ${alias}year=2013)`;
+}
 export function suspiciousTitleSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  const title=`lower(trim(${alias}title))`,year=`${alias}year`;
  const like=s=>`${title} LIKE '${s}%'`;
  return `(${alias}override=0 AND (${[
+   knownMisidentifiedSQL(alias),
    ...prefixes.map(like),
    `(${alias}kind='movie' AND ${alias}status IN ('pending','review') AND (${[
      ...observedMoviePrefixes.map(like),

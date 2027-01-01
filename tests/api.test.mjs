@@ -484,3 +484,18 @@ test('punctuation-insensitive exact title precedes popular title extensions',asy
   const data=await(await call(e,query)).json();assert.equal(data.items[0].id,a.id,query);
  }
 });
+
+test('confirmed mixed film does not surface or receive automated metadata; override is explicit',async()=>{
+ const e=env(),bad={...row,id:'movie:0f5fcacb2d',title:'Mj',year:2013},legit={...row,id:'movie:00000000ab',title:'Mj',year:2014};
+ await add(e,[bad,legit]);
+ // Simulate historic bad enrichment rather than trying to create it through the guarded endpoint.
+ e.DB.sql.prepare("UPDATE titles SET status='matched',tmdb_id=346169 WHERE id=?").run(bad.id);
+ assert.equal((await call(e,'title/'+bad.id)).status,404);
+ assert.deepEqual((await(await call(e,'titles?q=Mj')).json()).items.map(r=>r.id),[legit.id]);
+ assert.deepEqual((await(await call(e,'titles')).json()).items.map(r=>r.id),[legit.id]);
+ e.DB.sql.prepare("UPDATE titles SET status='pending',tmdb_id=NULL WHERE id=?").run(bad.id);
+ const m={id:bad.id,digest:bad.digest,status:'matched',tmdb_id:346169};
+ assert.equal((await(await call(e,'sync/metadata',m,token)).json()).changed,0);
+ assert.equal((await(await call(e,'admin/metadata',m,admin)).json()).changed,1);
+ assert.equal((await call(e,'title/'+bad.id)).status,200);
+});
