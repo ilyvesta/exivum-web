@@ -343,9 +343,20 @@ test('verified duplicate alias search preserves both direct details and stops co
  const e=env(),a={...row,id:'movie:2ae5ef6aa7',title:'Forrest Gump',year:1994,count:57},b={...row,id:'movie:548b9b5f01',title:'ForrestGump',year:1994,count:1};
  await add(e,[a,b]);for(const r of [a,b])await call(e,'sync/metadata',{id:r.id,digest:r.digest,status:'matched',tmdb_id:13,meta:{poster:'/poster.jpg'}},token);
  const found=await(await call(e,'titles?q=ForrestGump')).json();assert.deepEqual(found.items.map(r=>r.id),[a.id]);
+ assert.deepEqual((await(await call(e,'suggest?q=ForrestGump')).json()).items.map(r=>r.id),[a.id]);
  const detail=await(await call(e,'title/'+a.id)).json();assert.deepEqual(detail.alternates.map(r=>r.id),[b.id]);
  assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
  await add(e,[{...b,year:1995,digest:'8'.repeat(64)}]);assert.deepEqual((await(await call(e,'title/'+a.id)).json()).alternates,[]);
+});
+test('reviewed search aliases return the live canonical title, including suggestions, and revert on target loss',async()=>{
+ const e=env(),a={...row,id:'movie:efc40f080c',title:'Avengers Infinity War',year:2018,count:100},b={...row,id:'movie:056fb8cfbf',title:'AvengersInfinityWar2018720pBrRip2CHx265PSA',year:null,count:1};
+ await add(e,[a,b]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=AvengersInfinityWar2018720pBrRip2CHx265PSA'),[a.id]);
+ assert.deepEqual(await ids('suggest?q=AvengersInfinityWar2018720pBrRip2CHx265PSA'),[a.id]);
+ assert.equal((await(await call(e,'title/'+b.id)).json()).id,b.id);
+ await add(e,[{...a,count:9,digest:'9'.repeat(64)}]);
+ assert.deepEqual(await ids('titles?q=AvengersInfinityWar2018720pBrRip2CHx265PSA'),[b.id]);
 });
 test('festival pages resolve exact title and release year; tied awards remain distinct',async()=>{
  const e=env(),r={...row,title:'Spirited Away',year:2001};await add(e,[r]);
