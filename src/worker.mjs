@@ -6,7 +6,7 @@ import {editorialRotation,editorialCandidates} from './editorial.mjs';
 import {collapseDisplay,alternateVersions} from './duplicate-display.mjs';
 import {validateFeed,writeFeed,readFeed,releasePending} from './release-feed.mjs';
 import {discoverableSQL,suspiciousTitleSQL} from './catalogue-quality.mjs';
-import {reviewedVisibleSQL} from './catalogue-suppression.mjs';
+import {reviewedSearchIdsSQL} from './catalogue-suppression.mjs';
 import {verifiedSeriesPending} from './verified-series.mjs';
 import {MOVIE,SERIES,seriesDetails,movieList,cursorOK,budgetStatus,reserve,settle,latestStatement,packMetadata,unpackMetadata} from './v2.mjs';
 const ID=/^(movie:[a-f0-9]{10}|series:[a-f0-9]{12})$/;
@@ -121,7 +121,7 @@ export async function route(req,env){
    if(raw.length<3||!q)return json({items:[]},200,true);
    // FTS bounds the candidate set. Exact title and leading title-prefix matches
    // take precedence over catalogue hits; suspicious names remain out of suggestions.
-   const rows=(await db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000) AND count>0 AND ${discoverableSQL()} ORDER BY ${searchOrder()},hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
+   const rows=(await db.prepare(`SELECT ${fields} FROM titles INDEXED BY sqlite_autoindex_titles_1 WHERE id IN (${reviewedSearchIdsSQL()}) AND count>0 AND NOT ${suspiciousTitleSQL()} ORDER BY ${searchOrder()},hits DESC,id LIMIT 7`).bind(q,raw,raw).all()).results;
    return json({items:(await collapseDisplay(db,rows,fields)).map(listRow)},200,true);
  }
  if(p==='/api/titles'&&req.method==='GET'){
@@ -157,7 +157,7 @@ export async function route(req,env){
    }
 
    if(u.searchParams.get('verified')==='1'){const a=genre?'t.':'';where.push(`${a}status='matched' AND ${a}tmdb_id>0 AND json_extract(${a}meta,'$.poster') IS NOT NULL`);}
-   if(q){where.push('id IN (SELECT id FROM title_search WHERE title_search MATCH ? LIMIT 2000)');where.push(reviewedVisibleSQL(genre?'t.':''));args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
+   if(q){where.push(`id IN (${reviewedSearchIdsSQL()})`);args.push(q);}else where.push(discoverableSQL(genre?'t.':''));
    const sql=genre?`SELECT ${fields.split(',').map(f=>'t.'+f).join(',')} FROM title_genres g JOIN titles t ON t.id=g.id WHERE g.genre=? ${where.length?'AND '+where.map(w=>w.replace(/^(id|kind|anime|year)/,'t.$1')).join(' AND '):''} ORDER BY ${q?searchOrder('t.')+',':''}g.${sort} DESC,g.id LIMIT 25 OFFSET ?`:`SELECT ${fields} FROM titles ${q?'INDEXED BY sqlite_autoindex_titles_1':''} ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY ${q?searchOrder()+',':''}${sort} DESC,id LIMIT 25 OFFSET ?`;
    const rows=(await db.prepare(sql).bind(...(genre?[genre,...args]:args),...(q?[raw,raw]:[]),page*24).all()).results;return json({items:(await collapseDisplay(db,rows,fields)).slice(0,24).map(listRow),more:rows.length>24},200,true);
  }
