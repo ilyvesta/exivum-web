@@ -534,3 +534,27 @@ test('retired archive volumes cannot appear as films or consume enrichment, whil
  assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:'8'.repeat(64),status:'matched',tmdb_id:999},token)).json()).changed,0);
  assert.equal(e.DB.sql.prepare('SELECT count(*) n FROM titles').get().n,2);
 });
+
+test('confirmed retired alias is not a standalone search result while its canonical title awaits import',async()=>{
+ const {default:retired}=await import('../src/catalogue-retired-identities.json',{with:{type:'json'}});
+ const rule=retired.find(r=>r.title==='Dragon Ball Evolution');
+ assert.ok(rule);
+ const e=env(),bad={...row,id:'movie:'+rule.source,title:rule.title,year:rule.year,count:rule.max_source_files};
+ await add(e,[bad]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.deepEqual(await ids('titles?q=Dragon%20Ball%20Evolution'),[]);
+ assert.deepEqual(await ids('suggest?q=Dragon%20Ball%20Evolution'),[]);
+ assert.equal((await call(e,'title/'+bad.id)).status,200);
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:bad.digest,status:'matched',tmdb_id:999},token)).json()).changed,0);
+ const canonical={...row,id:'movie:'+rule.target,title:rule.target_title,year:rule.target_year,count:20};
+ await add(e,[canonical]);
+ assert.deepEqual(await ids('titles?q=Dragon%20Ball%20Evolution'),[canonical.id]);
+});
+
+test('quality guard SQL retains headroom below the D1 statement size limit',async()=>{
+ const {discoverableSQL,enrichableSQL,suspiciousTitleSQL}=await import('../src/catalogue-quality.mjs');
+ const {reviewedSearchIdsSQL}=await import('../src/catalogue-suppression.mjs');
+ for(const sql of [discoverableSQL(),discoverableSQL('t.'),enrichableSQL(),reviewedSearchIdsSQL()+suspiciousTitleSQL()]){
+  assert.ok(Buffer.byteLength(sql)<95000,'keep 5KB for surrounding SQL');
+ }
+});
