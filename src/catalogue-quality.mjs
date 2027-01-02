@@ -1,7 +1,16 @@
 import {reviewedVisibleSQL} from './catalogue-suppression.mjs';
 import nonfilm from './catalogue-nonfilm.json' with {type:'json'};
+import archiveFragments from './catalogue-archive-fragments.json' with {type:'json'};
+import retiredIdentities from './catalogue-retired-identities.json' with {type:'json'};
 const sqlQuote=s=>"'"+String(s).replaceAll("'","''")+"'";
-const nonfilmCases=nonfilm.map(r=>"WHEN "+sqlQuote('movie:'+r.source)+" THEN "+sqlQuote(JSON.stringify([r.title,r.year,r.max_source_files]))).join(' ');
+// Repaired archive volume identities are not independent film titles. Keep
+// their exact observed source count as the visibility ceiling; do not delete
+// rows or guess an undated archive's film year. Enrichment remains held on growth.
+// The retired alias addendum contains only IDs absent from both Mongo
+// identity and file collections. Existing canonical redirects remain in place.
+const excludedIdentities=[...nonfilm,...archiveFragments,...retiredIdentities];
+if(new Set(excludedIdentities.map(r=>r.source)).size!==excludedIdentities.length||[...archiveFragments,...retiredIdentities].some(r=>!/^[a-f0-9]{10}$/.test(r.source)||!/^[a-f0-9]{10}$/.test(r.target)||r.source===r.target||(r.year!==null&&!Number.isInteger(r.year))||!Number.isInteger(r.max_source_files)||r.max_source_files<1))throw Error('Invalid retired identity exclusions');
+const nonfilmCases=excludedIdentities.map(r=>"WHEN "+sqlQuote('movie:'+r.source)+" THEN "+sqlQuote(JSON.stringify([r.title,r.year,r.max_source_files]))).join(' ');
 export function reviewedNonfilmSQL(alias='',ignoreGrowth=false){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  return `(${alias}override=0 AND EXISTS (SELECT 1 FROM (SELECT ${alias}title AS src_title,${alias}year AS src_year,${alias}count AS src_count,CASE ${alias}id ${nonfilmCases} ELSE NULL END rule) a WHERE a.src_title=json_extract(a.rule,'$[0]') AND a.src_year IS json_extract(a.rule,'$[1]')${ignoreGrowth?'':" AND a.src_count<=json_extract(a.rule,'$[2]')"}))`;
@@ -34,13 +43,13 @@ export function knownMisidentifiedSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  return `(${alias}override=0 AND ${alias}id='movie:0f5fcacb2d' AND ${alias}title='Mj' AND ${alias}year=2013)`;
 }
-export function suspiciousTitleSQL(alias=''){
+export function suspiciousTitleSQL(alias='',ignoreReviewedGrowth=false){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  const title=`lower(trim(${alias}title))`,year=`${alias}year`;
  const like=s=>`${title} LIKE '${s}%'`;
  return `(${alias}override=0 AND (${[
    knownMisidentifiedSQL(alias),
-   reviewedNonfilmSQL(alias),
+   reviewedNonfilmSQL(alias,ignoreReviewedGrowth),
    ...prefixes.map(like),
    `(${alias}kind='movie' AND ${alias}status IN ('pending','review') AND (${[
      ...observedMoviePrefixes.map(like),
@@ -62,4 +71,4 @@ export const discoverableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND $
 
 // A source that gained files may be visible for review, but its known malformed
 // title should not consume automated provider enrichment while the canonical target exists.
-export const enrichableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias)} AND ${reviewedVisibleSQL(alias,true)} AND NOT ${reviewedNonfilmSQL(alias,true)}`;
+export const enrichableSQL=(alias='')=>`NOT ${suspiciousTitleSQL(alias,true)} AND ${reviewedVisibleSQL(alias,true)}`;
