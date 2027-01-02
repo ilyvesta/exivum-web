@@ -49,7 +49,9 @@ function searchSpellingSQL(value){
 }
 function searchOrder(alias=''){
  const title=searchSpellingSQL(alias+'title'), query=searchSpellingSQL('?');
- const suspect=`(${suspiciousTitleSQL(alias)} OR (${alias}status<>'matched' AND (instr(' '||${title}||' ',' trailer ')>0 OR (${alias}year IS NULL AND ${title} GLOB '* part[0-9]*'))))`;
+ // Search WHERE already excludes the reviewed non-title identities. Do not
+ // repeat their large CASE expression in ranking, which can exceed D1's SQL limit.
+ const suspect=`(${suspiciousTitleSQL(alias,false,false)} OR (${alias}status<>'matched' AND (instr(' '||${title}||' ',' trailer ')>0 OR (${alias}year IS NULL AND ${title} GLOB '* part[0-9]*'))))`;
  return `CASE WHEN ${title}=${query} THEN 0 WHEN ${suspect} THEN 3 WHEN instr(${title},${query})=1 THEN 1 ELSE 2 END,CASE WHEN ${alias}status='matched' AND ${alias}tmdb_id>0 THEN 0 WHEN ${alias}year IS NOT NULL THEN 1 ELSE 2 END,${alias}count DESC`;
 }
 
