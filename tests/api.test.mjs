@@ -517,3 +517,20 @@ test('reviewed Dragon Ball episode is hidden from film discovery and not enriche
  assert.ok((await ids('titles?q=Dragon%20Ball')).includes(bad.id));
  assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:'7'.repeat(64),status:'matched',tmdb_id:999},token)).json()).changed,0);
 });
+
+test('retired archive volumes cannot appear as films or consume enrichment, while recovered growth reopens review',async()=>{
+ const e=env(),bad={...row,id:'movie:04f65f9ac7',title:'Interstellar part11',year:null,count:1},good={...row,id:'movie:75961a0440',title:'Interstellar',year:2014,count:161};
+ await add(e,[bad,good]);
+ const ids=async path=>(await(await call(e,path)).json()).items.map(r=>r.id);
+ assert.ok(!(await ids('titles?q=Interstellar')).includes(bad.id));
+ assert.ok(!(await ids('suggest?q=Interstellar')).includes(bad.id));
+ assert.ok(!(await ids('titles?kind=movie')).includes(bad.id));
+ assert.ok((await ids('titles?q=Interstellar')).includes(good.id));
+ assert.equal((await call(e,'title/'+bad.id)).status,200);
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:bad.digest,status:'matched',tmdb_id:999},token)).json()).changed,0);
+ assert.ok(!(await(await call(e,'sync/pending?id='+bad.id,undefined,token)).json()).items.length);
+ await add(e,[{...bad,count:2,digest:'8'.repeat(64)}]);
+ assert.ok((await ids('titles?q=Interstellar')).includes(bad.id));
+ assert.equal((await(await call(e,'sync/metadata',{id:bad.id,digest:'8'.repeat(64),status:'matched',tmdb_id:999},token)).json()).changed,0);
+ assert.equal(e.DB.sql.prepare('SELECT count(*) n FROM titles').get().n,2);
+});
