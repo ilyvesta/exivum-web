@@ -43,13 +43,13 @@ export function knownMisidentifiedSQL(alias=''){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  return `(${alias}override=0 AND ${alias}id='movie:0f5fcacb2d' AND ${alias}title='Mj' AND ${alias}year=2013)`;
 }
-export function suspiciousTitleSQL(alias='',ignoreReviewedGrowth=false){
+export function suspiciousTitleSQL(alias='',ignoreReviewedGrowth=false,includeReviewed=true){
  if(alias!==''&&alias!=='t.')throw Error('Invalid title alias');
  const title=`lower(trim(${alias}title))`,year=`${alias}year`;
  const like=s=>`${title} LIKE '${s}%'`;
  return `(${alias}override=0 AND (${[
    knownMisidentifiedSQL(alias),
-   reviewedNonfilmSQL(alias,ignoreReviewedGrowth),
+   ...(includeReviewed?[reviewedNonfilmSQL(alias,ignoreReviewedGrowth)]:[]),
    ...prefixes.map(like),
    `(${alias}kind='movie' AND ${alias}status IN ('pending','review') AND (${[
      ...observedMoviePrefixes.map(like),
