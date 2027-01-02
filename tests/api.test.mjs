@@ -558,3 +558,13 @@ test('quality guard SQL retains headroom below the D1 statement size limit',asyn
   assert.ok(Buffer.byteLength(sql)<95000,'keep 5KB for surrounding SQL');
  }
 });
+
+test('full live-style search, suggestion and enrichment statements fit D1 SQL limits',async()=>{
+ const e=env();await add(e);
+ const sql=[];const old=e.DB.prepare;
+ e.DB.prepare=q=>{sql.push(q);return old(q)};
+ for(const path of ['titles?q=Sample','titles?q=Sample&genre=Drama','suggest?q=Sample','titles?kind=movie&sort=popular','sync/pending?order=popular','sync/pending?id='+row.id,'sync/pending?order=recent']){
+  const result=await call(e,path,undefined,path.startsWith('sync/')?token:undefined);assert.equal(result.status,200,path);
+ }
+ assert.ok(Math.max(...sql.map(q=>Buffer.byteLength(q)))<95000,'complete SQL statements fit within D1 limit');
+});
